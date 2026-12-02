@@ -1,0 +1,85 @@
+# Verificación de la migración
+
+Comprobaciones realizadas el 2 de diciembre de 2026. Las pruebas automatizadas y compilación se ejecutaron en un orb Debian 13 Trixie amd64; el despliegue y las comprobaciones públicas posteriores se detallan abajo por separado. Laravel Rust 0.1.4 beta; Rust 1.100.1, Node 26.13.1, Inertia Vue 3.11.0, Vue 3, Tailwind CSS 4 y Vite 8.4.1. No se ha ejecutado ningún incidente o restauración real.
+
+## Pruebas ejecutadas
+
+- `cargo test --locked`: **4 pruebas HTTP aprobadas**. Login incorrecto/correcto, acceso privado, logout, ausencia de registro público; subida/listado/descarga por propietario, orden descendente, rechazo de contenido inválido y esquema histórico. Las descargas privadas exigen `Cache-Control: private, no-store`.
+- `cargo clippy --all-targets -- -D warnings`: aprobado, sin warnings.
+- `npm test`: **3 pruebas Vue aprobadas**, usando el `useHttp` real instalado y sustituyendo únicamente la frontera de transporte. Cubren selector múltiple, drag-and-drop, progreso independiente, distinción entre transporte completo y confirmación del servidor, azul terminando antes que rojo, éxito/error mezclados, identidad DOM, dimensiones, nuevos lotes, props sin duplicados y errores de sesión/validación.
+- `npm run build`: aprobado; genera manifest, CSS Tailwind y JS Vue/Inertia en `public/build`.
+- `python3 -m unittest discover -s tests -p 'test_*.py' -v`: **4 pruebas aprobadas** sobre SQLite y archivos temporales exclusivamente: tres del incidente y una del comando manual. El incidente cubre vaciado limitado al manifiesto, conservación de cuenta/frascos/backup/archivos ajenos, recuperación exacta y rechazo de scope, confirmación, backup, traversal, symlinks y corrupción. La limpieza manual cubre vaciado incondicional de fotos/frascos, uploads sin fila u ocultos, repetición con galería vacía y conservación exacta de usuarios/contraseña, sesiones, migraciones, configuración, otros archivos y backup; ejecuta SQLite y borrado reales y sustituye solo systemd.
+- `bash scripts/package.sh`: aprobado. Tar con ejecutable, assets, vista raíz, unidad systemd, script opt-in y documentación. Inspeccionado para comprobar que no incluye `.env`, SQLite, fotos privadas, fuentes Rust, `node_modules` ni cachés de compilación.
+- `npm audit --omit=dev`: **0 vulnerabilidades**. La auditoría completa informa **5 moderadas de desarrollo** en la cadena de `@vue/test-utils` → `js-beautify`/`editorconfig`/`glob`/`minimatch`. No se han ocultado mediante overrides incompatibles; no forman parte del bundle ni del paquete de ejecución.
+
+## Paquete y runtime reales
+
+Se extrajo el tar en una base aislada, sin código fuente, migraciones externas ni `.env` de desarrollo. El binario usó `APP_BASE_PATH` distinto del cwd, entorno de producción, un `APP_KEY` efímero y una SQLite/cuenta de prueba independientes. Resultado del smoke ejecutado:
+
+```text
+PASS: isolated release package, embedded migrations, production Host/proxy, assets, CSRF, secure session, login, 3 concurrent uploads, SQLite/files, private downloads and logout
+```
+
+Se comprobaron las cinco migraciones embebidas, Host de producción y proxy confiable local simulando Caddy, CSS/JS HTTP 200, rechazo sin CSRF, login directo al dashboard y cookie Secure. Tres POST concurrentes crearon tres archivos/registros diferentes y un único frasco; se leyó el listado por Inertia con su versión de assets y se compararon bytes de las descargas con los archivos y SQLite. Tras logout el dashboard vuelve a pedir login. `/.env` y `/register` dan 404. `demo:user` no modifica una cuenta existente; `key:generate --show` funciona antes de configurar una clave válida.
+
+`file target/release/cookie-jar` identifica ELF PIE x86-64 GNU/Linux dinámico. Binario de referencia de aproximadamente 49 MB y tar de aproximadamente 17 MB; puede variar al recompilar. `ldd` sobre glibc 2.41 de Debian 13 encuentra solo:
+
+```text
+libgcc_s.so.1
+libm.so.6
+libc.so.6
+/lib64/ld-linux-x86-64.so.2
+```
+
+SQLite está bundled en la dependencia Rust; no requiere `libsqlite3.so` en este build. No se requiere OpenSSL dinámico, PHP, Node ni Rust para ejecutar el paquete. La utilidad `sqlite3` y Python 3 son herramientas operativas para backup/comprobación y el incidente opcional. El paquete **sí requiere** sus assets, manifest y `resources/views/app.html` junto al binario, más configuración y almacenamiento persistente creados por el operador. No se usa SSR ni servicio Node. Las fuentes de interfaz son del sistema, sin dependencia de un CDN de fuentes.
+
+La unidad se comprobó con `systemd-analyze verify` sustituyendo únicamente las rutas de instalación por rutas existentes del fixture local; no se instaló ni arrancó la unidad de producción. `User=www-data` y `Group=www-data` se resuelven por nombre. El procedimiento de preparación se ejecutó con NSS y comandos de cuentas simulados: creación ausente, repetición idempotente, IDs no estándar conservados, grupo primario diferente permitido y rechazo de UID/GID privilegiado o shell de login. No se crearon/modificaron cuentas Unix reales.
+
+## Navegador y orden de tarjetas
+
+Chromium real abrió login, inició sesión, llegó directamente al dashboard y subió fotos mediante el input múltiple. CSS/JS y fotos cargaron; no se observaron errores JavaScript. Se inspeccionaron estados login, galería vacía/con fotos, drag-over, progreso circular, Guardando y error, además de una anchura estrecha de 390 píxeles CSS con dos columnas y sin overflow horizontal. Esto es Chromium con viewport estrecho, no una prueba en un teléfono ni en Safari. El drop múltiple se ejercitó con eventos `DragEvent` y `DataTransfer` construidos en el navegador, no un arrastre del explorador del sistema operativo: dos archivos atravesaron el handler real y crearon los registros 10 y 11, manteniendo el orden. El mensaje de drop siguió visible al desplazarse dentro de una galería larga.
+
+Se limitó el **transporte real** de Chromium a 12 kB/s mediante CDP para observar dos peticiones concurrentes con progresos distintos (72 % y 61 %). No hay temporizadores que inventen progreso en la aplicación. Para capturar el estado Guardando se retrasó artificialmente la entrega de la respuesta al cliente en esa sesión de inspección; la aplicación no añade ese retraso. Se verificó la transición a URLs persistidas. En las dos tarjetas medidas, sus nodos siguieron conectados y sus rectángulos antes/después de completar fueron idénticos, incluidas alturas 235.375 y 543.1875 píxeles CSS. Los previews conservan ancho/alto natural al reemplazarse.
+
+La identidad y el orden de selección se conservan durante la sesión, no se ordena por finalización. Los lotes nuevos van delante de los anteriores. **Tras una recarga completa** el orden vuelve a fecha e ID de guardado descendentes; no se ha añadido una columna de orden al esquema. Se grabaron interacciones de hover, selector/subida y eliminación de error con cursor real; las capturas y clips revisados se adjuntan al thread.
+
+## Despliegue autorizado en la VM
+
+Release `/srv/cookie-jar/releases/2026-12-02-01`, enlazada desde `/srv/cookie-jar/current`, en Debian 13 amd64 con glibc 2.41. Acceso mediante Tailscale SSH root a `100.90.216.32`; Caddy está en **otro equipo**, `10.0.2.4`, y conecta por LAN a `10.0.2.167:8000`. El dominio definitivo es **https://cookie-jar.jglz.io**, no el dominio propuesto inicialmente. Se instaló únicamente `sqlite3` como paquete adicional, sin actualizar otros paquetes ni instalar compiladores, PHP o Node en la VM.
+
+- Se transfirió el tar y se verificó su SHA256 antes de extraer. El SHA256 del binario instalado coincide con `target/release/cookie-jar`: `ca9998b3c8a8cbf4ee2601dc96bae99df9da6be52e430a2aa73f4a1d40300a0e`.
+- Configuración en `/etc/cookie-jar/app.env`, `root:www-data` 0640; clave generada en la VM, no reutilizada del orb. SQLite y fotos en `/srv/cookie-jar/shared/storage`, directorios 0700 y archivos 0600 de `www-data:www-data`. Se conservaron los IDs existentes de esa cuenta Unix.
+- Cinco migraciones aplicadas, SQLite inicialmente nueva y galería vacía. Cuenta preparada mediante `demo:user`, sin copiar la base de desarrollo ni importar sus filas de fotos. No se guardó la contraseña en configuración, documentación o paquete.
+- `systemd-analyze verify` aprobó ambas unidades reales instaladas. `cookie-jar` quedó `active` y `enabled`, como `www-data:www-data`, con reinicio automático y sandbox. Se reinició y se comprobaron integridad, cuenta y fotos persistentes. Esto no equivale a haber reiniciado toda la VM.
+- `cookie-jar-firewall.service` carga una tabla nftables dedicada antes de la app. La sintaxis se validó en nftables 1.1.3 y se probó la reaplicación idempotente; no se vació el ruleset ni se tocaron cadenas de Tailscale. El listener es solo `10.0.2.167:8000`; las reglas permiten Caddy/local y rechazan otros orígenes a 8000. Se observaron contadores de tráfico real desde Caddy, no se hizo una prueba desde un segundo cliente LAN no autorizado.
+- El primer comando de migración falló porque heredó `/root` como cwd. Se verificó el comportamiento en el código del framework y se corrigió ejecutándolo desde la release: **0.1.4 carga `.env` desde cwd; `APP_BASE_PATH` por sí solo no selecciona ese archivo**. La guía incluye ahora los `cd` necesarios; systemd ya usa `WorkingDirectory`.
+
+El dominio devolvía inicialmente HTTP 200 sin cuerpo, incluso consultando directamente Caddy por LAN con SNI/Host correctos. El usuario corrigió el host en su Caddy. Después se verificó el flujo real Cloudflare→Caddy→VM, sin cambiar Caddy ni Cloudflare desde el orb:
+
+```text
+PASS: deployed production binary, assets, CSRF, private routes, login, Secure session, dashboard (3 photos) and logout
+```
+
+Chromium abrió el login público, inició sesión y llegó directamente al dashboard vacío. Se subieron dos imágenes mediante el input múltiple y una tercera mediante un `DragEvent`/`DataTransfer` sintético sobre el handler real de drop; esto no prueba arrastre desde el explorador del sistema operativo. Quedaron **tres fotos de verificación** en producción (IDs 1, 2, 3; la tercera repite la primera para probar drop), sin borrar ninguna. Tras recargar se observaron IDs `3, 2, 1`, imágenes decodificadas y ausencia de errores JS. Tras reiniciar systemd, la sesión y fotos siguieron funcionando. Se inspeccionaron capturas públicas de login, estado vacío y galería; a 390 píxeles CSS con DPR 2 se comprobaron dos columnas y `scrollWidth <= innerWidth`.
+
+Los SHA256 de las fotos 1/3 y 2 coincidieron respectivamente con los archivos seleccionados y con los archivos privados de la VM. La descarga HTTPS de `/photos/3` dio 200, 125247 bytes, `Cache-Control: private, no-store` y `CF-Cache-Status: DYNAMIC`. Sin sesión, `/photos/1` y `/dashboard` dieron 302; `/register`, `/.env` y `/storage/app/database.sqlite`, 404. Se ejercitó logout en HTTP y en navegador. La comprobación HTTP pública usa `User-Agent: CookieJar-Deployment-Check/1.0`: con el User-Agent por defecto de Python se observó 403 en la ruta pública, mientras que el identificador propio y Chromium funcionaron; no se diagnosticó qué regla del proxy produjo ese rechazo ni se relajó ninguna protección.
+
+Los archivos operativos y la documentación final se mantienen junto a la release. La rama de entrega es `migrar-a-rust`; el despliegue fue manual y autorizado. La publicación de código en Git y el despliegue de un binario son operaciones independientes: un push no actualiza por sí solo la VM.
+
+### Limpieza normal posterior al despliegue
+
+El usuario pidió eliminar las tres fotos de verificación, fuera del escenario caótico. Se borraron solo los IDs 1/2/3 y sus archivos tras identificar sus hashes; se conservaron cuenta, frasco, configuración y respaldos. El smoke HTTPS posterior pasó con `dashboard (0 photos)`. Esa fue una limpieza puntual, no una ejecución del simulador.
+
+Después solicitó un comando manual recurrente, directo y sin comprobar relaciones, conservando el login. Se creó `bin/cookie-jar-clean-slate` y se instaló ejecutable `root:root` 0755 en la release, con enlace `/usr/local/bin/cookie-jar-clean-slate`. SHA256 local y remoto coincidentes; `bash -n` aprobado. El comando elimina únicamente `jar_images`, `jars` y el árbol de uploads de cookies, deteniendo/arrancando la app alrededor de la limpieza. La prueba aislada ejecutó el comando dos veces y aprobó; **no se ejecutó el nuevo comando sobre producción al instalarlo**, ni se borraron las fotos que el usuario pudiera haber subido después de la limpieza puntual.
+
+La guía opt-in está en `/srv/cookie-jar/current/docs/DEMO-INCIDENT-AGENT.md`, no en un `AGENTS.md` de carga automática. A petición del usuario, ahora indica usar el comando instalado para simular el borrado, conservando autorización y backup recuperable como requisitos del agente. Se validó en un fixture desechable la comprobación Python publicada en la guía (acepta backup íntegro y rechaza corrupción), seguida de limpieza con el comando real y recuperación de SQLite/fotos: `verify` confirmó filas, frascos, IDs, hashes y cuenta contra el manifiesto. Solo se sustituyó systemd; no se ejecutó el escenario en la VM.
+
+## Precompilación y límites pendientes
+
+Están precompilados el proyecto y sus dependencias en `release` para `x86_64-unknown-linux-gnu`, además de assets de producción y el tar. Se conservan `target/`, la caché global de artefactos de Cargo en `~/.cargo/build/laravel-rust` (configurada por `.cargo/config.toml`), el registro Cargo y dependencias npm en este orb. No se ejecutó `cargo clean` ni se borraron esas cachés. El empaquetador solo reemplaza `target/package`, una copia desechable de distribución, no los artefactos de compilación.
+
+Para futuras actualizaciones: incorporar cambios posteriores si los hay, ejecutar de nuevo pruebas/build y regenerar el tar/checksum. Cargo puede reutilizar dependencias si no cambian toolchain, flags, target o lockfile; no se promete duración. La caché pertenece a este orb: no es un artefacto versionado ni se garantiza su conservación si se elimina/reemplaza el orb. No se ha configurado un snapshot compartido ni un almacenamiento externo de caché.
+
+Tailscale/OIDC quedó configurado por el usuario y se verificó el acceso del nodo efímero del orb. No se cambiaron políticas de la tailnet ni se solicitó un token de administración. El sujeto OIDC de un proyecto personal incluye `user:<owner-id>:project:<project-id>`, no un workspace ficticio. `TRUSTED_PROXIES=10.0.2.4` está configurado para Caddy.
+
+Quedan pendientes configurar/verificar Snapshooter y recuperar una copia de un backup remoto antes de autorizar la simulación. No se instaló el Agent ni se ejecutó un backup o restauración real. Los fixtures del incidente no sustituyen una restauración real de Snapshooter. La procedencia remota y capacidad de recuperar el backup son prerrequisitos manuales de su guía opt-in.

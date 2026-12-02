@@ -1,0 +1,318 @@
+# Despliegue manual · Cookie Jar
+
+Destino confirmado: **Debian 13 Trixie, x86_64/amd64**. URL pública: **https://cookie-jar.jglz.io**. Caddy (`10.0.2.4`) termina HTTPS y conecta por LAN a la VM (`10.0.2.167:8000`). SQLite y fotos residen en disco persistente de esa VM. No se necesita PostgreSQL, S3/Spaces ni rclone.
+
+El acceso de administración está verificado mediante Tailscale SSH como `root` a `100.90.216.32`. Reemplaza `<RELEASE>` y rutas de transferencia por los de cada entrega. Los comandos con `sudo` requieren permisos de administración; en una sesión root puede omitirse `sudo`. No copies literalmente los placeholders. Consulta VERIFICATION.md para distinguir las comprobaciones del orb de las realizadas en la VM.
+
+## 1. Qué compilar y qué subir
+
+El binario **no contiene** JS/CSS, manifest Vite, vista HTML, `.env`, SQLite ni fotos. Las migraciones Rust **sí están compiladas**. No se necesita Rust, Node, npm, PHP o Laravel CLI en la VM para ejecutar el paquete. Tampoco se utiliza SSR, así que no hay proceso Node ni `bootstrap/ssr`.
+
+Compila en Debian 13 amd64, en la propia VM o en una máquina/CI equivalente. En una máquina de compilación Debian instala `build-essential pkg-config ca-certificates curl git`, Rust 1.99+ vía rustup y Node LTS 24 (o 22.18+/26) desde su distribución oficial; verifica `rustc --version`, `cargo --version`, `node --version` y `npm --version`. No compiles para macOS, Windows ni ARM. Usa el target por defecto `x86_64-unknown-linux-gnu`; no actives `target-cpu=native`, pues podría requerir instrucciones de otra CPU.
+
+```sh
+npm ci
+cargo test --locked
+npm test
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+bash scripts/package.sh
+file target/release/cookie-jar
+ldd target/release/cookie-jar
+sha256sum target/cookie-jar-linux-amd64.tar.gz
+```
+
+El script ejecuta `npm ci`, `npm run build` y `cargo build --release --locked`. Entrega `target/cookie-jar-linux-amd64.tar.gz`. Incluye `cookie-jar`, `public/build/manifest.json`, JS/CSS de `public/build/assets/`, icono/robots, `resources/views/app.html`, unidades systemd y firewall, `bin/cookie-jar-clean-slate`, script opcional del incidente, `.env.example` y estas guías. No subas `target/debug`, `node_modules`, el `.env` de desarrollo ni la SQLite de desarrollo.
+
+**Compatibilidad:** GNU/Linux amd64 y glibc compatible. La compilación de referencia se hace en Debian 13; no asumas que funciona en Debian 12/Alpine. SQLite está enlazada por la dependencia Rust (`libsqlite3-sys`, compilación bundled); la utilidad `sqlite3` sigue siendo conveniente para administración/backups. Consulta la sección de verificación al final para el `ldd` realmente observado. Si recompilas, repite `ldd`: instala las bibliotecas que reporte, no supongas que sigue siendo idéntico.
+
+## 2. Preparar la VM una sola vez
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates libgcc-s1 libc6 sqlite3 python3 curl tar nftables
+```
+
+El agente de despliegue debe comprobar y preparar **usuario y grupo por nombre**, sin fijar UID/GID. Ejecuta este bloque idempotente antes de crear permisos. Si NSS falla, encuentra una cuenta privilegiada o un shell de login, informa del conflicto y no modifica la cuenta existente:
+
+```bash
+sudo bash <<'SH'
+set -euo pipefail
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+user=''
+group=''
+if user=$(getent passwd www-data); then
+    IFS=: read -r name _ uid gid _ home shell <<< "$user"
+    [[ "$name" == www-data && "$uid" =~ ^[0-9]+$ && "$uid" -ne 0 ]] || fail 'Conflicto de identidad www-data; no se cambia.'
+    case "$shell" in /usr/sbin/nologin|/sbin/nologin|/bin/false|/usr/bin/false) ;; *) fail 'www-data tiene shell de login; revisar sin modificarla.' ;; esac
+    [[ "$(id -u www-data)" == "$uid" ]] || fail 'NSS/id no coinciden; detenerse.'
+else
+    status=$?
+    [[ "$status" -eq 2 ]] || fail 'Error de NSS al consultar www-data.'
+fi
+if group=$(getent group www-data); then
+    IFS=: read -r name _ gid _ <<< "$group"
+    [[ "$name" == www-data && "$gid" =~ ^[0-9]+$ && "$gid" -ne 0 ]] || fail 'Conflicto de grupo www-data; no se cambia.'
+else
+    status=$?
+    [[ "$status" -eq 2 ]] || fail 'Error de NSS al consultar grupo www-data.'
+fi
+if [[ -z "$group" ]]; then
+    groupadd --system www-data || fail 'No se pudo crear el grupo; revisar posible conflicto concurrente.'
+fi
+if [[ -z "$user" ]]; then
+    useradd --system --gid www-data --home-dir /nonexistent --no-create-home --shell /usr/sbin/nologin www-data || fail 'No se pudo crear la cuenta; revisar el conflicto.'
+fi
+getent passwd www-data
+getent group www-data
+id www-data
+SH
+```
+
+Reutiliza los IDs reales que devuelve NSS; no ejecutes `usermod`, `groupmod`, ni fuerces un número concreto. No cambies home, shell ni grupos de una cuenta existente. `Group=www-data` y `sudo -g www-data` seleccionan explícitamente el grupo del servicio aunque el grupo primario existente sea diferente. Los comandos de creación no solicitan UID/GID ni crean contraseña/login.
+
+**`www-data` puede estar compartido con otros servicios.** Cualquier proceso con ese mismo UID puede acceder a datos 0700/0600 y al `.env` legible por el grupo; estos permisos no aíslan servicios que comparten identidad. Revisa esos servicios antes de usar una VM compartida. El sandbox de systemd limita al proceso Cookie Jar, no a los otros procesos de ese UID. El usuario SSH de administración debe ser distinto (por ejemplo `cookie-deploy`), nunca habilites login/sudo a `www-data`.
+
+```sh
+sudo install -d -o root -g root -m 0755 /srv/cookie-jar /srv/cookie-jar/releases
+sudo install -d -o root -g www-data -m 0750 /etc/cookie-jar
+sudo install -d -o www-data -g www-data -m 0700 /srv/cookie-jar/shared/storage
+sudo install -d -o www-data -g www-data -m 0700 /srv/cookie-jar/shared/storage/app
+sudo install -d -o www-data -g www-data -m 0700 /srv/cookie-jar/shared/storage/app/private
+sudo install -d -o www-data -g www-data -m 0700 /srv/cookie-jar/shared/storage/logs
+sudo install -d -o www-data -g www-data -m 0700 /srv/cookie-jar/shared/storage/framework
+```
+
+SQLite necesita permiso de escritura **en el directorio**, no solo en el archivo, para crear journal/WAL/SHM. Las fotos se crean automáticamente bajo `app/private/jars/cookies/<id>/`; no hay que crear carpetas por usuario ni enlaces públicos. En una instalación previa, con la app detenida y tras verificar rutas/backup, ajusta únicamente el almacenamiento de este demo a `www-data:www-data`, directorios 0700 y archivos 0600; no cambies permisos de `/srv` completo ni sigas symlinks dentro de fotos. No uses 777. `UMask=0077` mantiene privados los archivos nuevos del servicio.
+
+## 3. Instalar el paquete y enlaces persistentes
+
+Transfiere el tar por tu canal de administración. Ejemplo desde tu máquina, por LAN/Tailscale; no implica abrir SSH a Snapshooter:
+
+```sh
+scp target/cookie-jar-linux-amd64.tar.gz <USUARIO_SSH>@<IP_PRIVADA_VM>:/var/tmp/
+```
+
+En la VM, elige un identificador nuevo, por ejemplo `<RELEASE>=2026-12-02-01`, compara el SHA256 con el origen y extrae:
+
+```sh
+sha256sum /var/tmp/cookie-jar-linux-amd64.tar.gz
+sudo install -d -o root -g root -m 0755 /srv/cookie-jar/releases/<RELEASE>
+sudo tar --no-same-owner -xzf /var/tmp/cookie-jar-linux-amd64.tar.gz -C /srv/cookie-jar/releases/<RELEASE>
+sudo chown -R root:root /srv/cookie-jar/releases/<RELEASE>
+sudo chmod 0755 /srv/cookie-jar/releases/<RELEASE>/cookie-jar
+sudo ln -s /srv/cookie-jar/shared/storage /srv/cookie-jar/releases/<RELEASE>/storage
+sudo ln -s /etc/cookie-jar/app.env /srv/cookie-jar/releases/<RELEASE>/.env
+sudo ln -s /srv/cookie-jar/releases/<RELEASE> /srv/cookie-jar/current
+```
+
+`current` se crea así solo la primera vez. Para futuras versiones usa el procedimiento de actualización. La base y las fotos están fuera de `releases`; nunca copies un `storage` vacío sobre el persistente.
+
+## 4. Configuración de producción
+
+```sh
+sudo install -o root -g www-data -m 0640 /srv/cookie-jar/current/.env.example /etc/cookie-jar/app.env
+sudoedit /etc/cookie-jar/app.env
+```
+
+Este es el contenido de producción recomendado, con los placeholders sustituidos:
+
+```dotenv
+APP_NAME="Cookie Jar"
+APP_ENV=production
+APP_DEBUG=false
+APP_KEY=<GENERAR_EN_EL_SIGUIENTE_PASO>
+APP_URL=https://cookie-jar.jglz.io
+SERVER_HOST=10.0.2.167
+SERVER_PORT=8000
+SERVER_SHUTDOWN_TIMEOUT=20
+TRUSTED_PROXIES=10.0.2.4
+DB_CONNECTION=sqlite
+DATABASE_URL=sqlite:///srv/cookie-jar/shared/storage/app/database.sqlite?mode=rwc
+FILESYSTEM_DISK=local
+SESSION_DRIVER=database
+SESSION_TABLE=rust_sessions
+SESSION_COOKIE=cookie_jar_rust_session
+SESSION_SECURE_COOKIE=true
+SESSION_SAME_SITE=lax
+SESSION_LIFETIME=120
+CACHE_STORE=memory
+INERTIA_SSR=false
+OTEL_SDK_DISABLED=true
+```
+
+`APP_BASE_PATH=/srv/cookie-jar/current` lo establece systemd. El directorio `storage` dentro de esa base es un symlink al persistente; por eso el disco `local` del framework resuelve a `/srv/cookie-jar/shared/storage/app/private`. No pongas secretos en argumentos CLI, unidades versionadas o el chat. No mantengas `DEMO_PASSWORD` en el `.env` después de crear la cuenta. No uses un `EnvironmentFile` alternativo con valores diferentes: el simulador verifica este mismo `.env`.
+
+**Directorio de trabajo:** Laravel Rust 0.1.4 lee `.env` desde el cwd, no desde `APP_BASE_PATH`. Ejecuta los comandos desde la release correspondiente. `APP_BASE_PATH` resuelve assets/storage pero no sustituye ese `cd`; ejecutarlos como `www-data` heredando `/root` falla por permisos. systemd ya fija `WorkingDirectory` correctamente.
+
+`TRUSTED_PROXIES` es la IP **de origen que ve la VM**, por LAN o Tailscale, no la IP del visitante ni necesariamente la IP WAN. Acepta una lista separada por comas o CIDR estrechos. No uses `*`. Sin este ajuste Laravel ignoraría los encabezados de HTTPS/IP del proxy. En producción el framework también comprueba el Host contra `APP_URL`.
+
+Genera una clave (se muestra solo en tu terminal) y guárdala en `APP_KEY` mediante `sudoedit`. Conserva una copia segura para recuperar el servicio:
+
+```sh
+cd /srv/cookie-jar/current
+sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar key:generate --show
+sudoedit /etc/cookie-jar/app.env
+```
+
+No regeneres la clave al actualizar ni después de restaurar. La clave de desarrollo no se usa en producción.
+
+## 5. Inicializar SQLite, migraciones y cuenta
+
+No hay servidor SQLite que instalar/activar ni usuario SQL. El servicio usa la identidad Unix `www-data:www-data`; otros procesos del mismo UID no quedan aislados de ese archivo. Créalo **solo si no existe**:
+
+```sh
+cd /srv/cookie-jar/current
+sudo test -e /srv/cookie-jar/shared/storage/app/database.sqlite || sudo install -o www-data -g www-data -m 0600 /dev/null /srv/cookie-jar/shared/storage/app/database.sqlite
+sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar migrate --force
+sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar migrate:status
+sudo -u www-data -g www-data sqlite3 /srv/cookie-jar/shared/storage/app/database.sqlite 'PRAGMA integrity_check;'
+```
+
+Se crean `users`, `jars`, `jar_images`, `rust_sessions` y el registro de migraciones. La primera subida crea el frasco `cookies`. Las migraciones son forward-only; **no ejecutes `migrate:fresh`**, que elimina datos. No se requiere seeder adicional ni `storage:link`.
+
+Crear la cuenta, desde Bash en la VM. Introduce la contraseña acordada guardada en 1Password; `read -s` no la muestra ni la deja en el historial:
+
+```bash
+cd /srv/cookie-jar/current
+read -rs -p 'Contraseña de demo: ' DEMO_PASSWORD; echo
+export DEMO_PASSWORD
+sudo --preserve-env=DEMO_PASSWORD -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar demo:user
+unset DEMO_PASSWORD
+```
+
+El comando exige al menos 12 caracteres y como máximo 72 bytes, guarda Bcrypt y crea `yo@jorgeglz.io`. Es idempotente: si existe no cambia su contraseña ni borra nada. Si `sudo` no permite preservar esa variable, un administrador debe permitir **solo ese comando/variable**, o ejecutarlo en una sesión de administración con el entorno controlado; no pases la contraseña en la línea de comandos. No hay formulario ni endpoint de registro público.
+
+## 6. systemd: arranque, fallos y logs
+
+Instala el filtro dedicado de puerto 8000 antes de iniciar la app. `firewall.nft` reemplaza atómicamente **solo** `table inet cookie_jar`; no vacía el ruleset ni toca cadenas de Tailscale, SSH u otros puertos. Permite Caddy `10.0.2.4` y tráfico local; rechaza otros orígenes a 8000. Revisa esa IP si cambia Caddy. No habilites un servicio nftables genérico que cargue un `flush ruleset` sobre las reglas existentes.
+
+```sh
+sudo install -o root -g root -m 0644 /srv/cookie-jar/current/deploy/firewall.nft /etc/cookie-jar/firewall.nft
+sudo nft --check -f /etc/cookie-jar/firewall.nft
+sudo install -o root -g root -m 0644 /srv/cookie-jar/current/deploy/cookie-jar.service /srv/cookie-jar/current/deploy/cookie-jar-firewall.service /etc/systemd/system/
+sudo systemd-analyze verify /etc/systemd/system/cookie-jar.service /etc/systemd/system/cookie-jar-firewall.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now cookie-jar
+sudo systemctl status cookie-jar --no-pager
+sudo journalctl -u cookie-jar -n 100 --no-pager
+sudo journalctl -u cookie-jar -f
+```
+
+La unidad incluida exige que `cookie-jar-firewall.service` se aplique antes de arrancar, ejecuta como `www-data:www-data`, reinicia tras fallos (`Restart=on-failure`, pausa de 5 s), habilita inicio al arrancar y concede escritura solo a `shared/storage`. Salidas van a journald; el framework también puede escribir en `storage/logs`. Cuenta con 20 s para apagado limpio y systemd espera 30 s. Tras varios fallos en un minuto revisa logs y usa `sudo systemctl reset-failed cookie-jar` antes de reintentar. No añadas el agente de simulación al arranque ni a un cron.
+
+```sh
+sudo systemctl restart cookie-jar
+sudo systemctl stop cookie-jar
+sudo systemctl start cookie-jar
+```
+
+### Limpieza manual entre pruebas
+
+Instala una vez el acceso al comando incluido en cada release:
+
+```sh
+sudo install -d -o root -g root -m 0755 /usr/local/bin
+sudo ln -s /srv/cookie-jar/current/bin/cookie-jar-clean-slate /usr/local/bin/cookie-jar-clean-slate
+```
+
+Para dejar la colección vacía cuando tú quieras, desde cualquier directorio:
+
+```sh
+sudo cookie-jar-clean-slate
+```
+
+**Borrado inmediato, sin confirmación ni backup automático.** El comando detiene `cookie-jar`, ejecuta `DELETE FROM jar_images` y `DELETE FROM jars` sin filtros ni comprobación de relaciones, borra el directorio de uploads `storage/app/private/jars/cookies` y arranca de nuevo la app. Conserva el archivo SQLite, usuarios, contraseñas, sesiones, esquema/migraciones, configuración y respaldos; no reinicia IDs. Si falla un comando de limpieza, intenta arrancar el servicio igualmente y devuelve el error. Requiere root, Bash, coreutils, sqlite3 y systemd, disponibles en esta VM. Resuelve el almacenamiento junto a la release real para funcionar también a través del enlace de `/usr/local/bin`.
+
+El comando no usa el scope/manifiesto del incidente ni se ejecuta al instalarlo. Sirve tanto para la limpieza manual entre pruebas como para el borrado del escenario opt-in descrito en [DEMO-INCIDENT-AGENT.md](DEMO-INCIDENT-AGENT.md); en ese escenario, el agente debe verificar autorización y backup antes de invocarlo. Tras ejecutarlo, recarga el dashboard; una pestaña abierta puede seguir mostrando imágenes ya descargadas.
+
+## 7. Caddy en el servidor de casa
+
+Configura DNS de `cookie-jar.jglz.io` hacia Caddy y los requisitos ACME que uses para HTTPS. Caddy (`10.0.2.4`) debe alcanzar `10.0.2.167:8000`. La app escucha solo en la IP LAN; limita además el firewall de la VM para que **solo Caddy** alcance 8000, sin alterar las cadenas gestionadas por Tailscale. No abras el puerto 8000 a Internet. Si Caddy y VM hablan por una red no confiable, usa Tailscale o TLS interno verificado.
+
+Añade a tu Caddyfile existente, no lo sustituyas entero:
+
+```caddyfile
+cookie-jar.jglz.io {
+    encode zstd gzip
+    reverse_proxy 10.0.2.167:8000
+}
+```
+
+```sh
+sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo systemctl reload caddy
+```
+
+Caddy preserva el Host del upstream HTTP y genera `X-Forwarded-For`, `X-Forwarded-Proto` y `X-Forwarded-Host`; no necesitas reescribirlos manualmente. Si hay otro proxy/CDN delante, configura sus rangos confiables en Caddy siguiendo su documentación y verifica la IP real; no confíes en encabezados arbitrarios. Recomendación: para la presentación, evita otra caché/CDN y empieza con esta configuración mínima. No habilites reintentos de POST que puedan duplicar subidas.
+
+**Assets e imágenes:** Laravel Rust sirve `public/build/assets/...` desde `public`, carga el manifest y renderiza `resources/views/app.html`. Todas las rutas se envían al mismo upstream. Una imagen usa URL `/photos/42`; su ruta interna puede ser `shared/storage/app/private/jars/cookies/1/<aleatorio>.jpg`. La ruta verifica sesión y `user_id` y luego transmite el archivo. **No uses `root`/`file_server` para `storage`, alias a fotos o `storage:link`**: saltarían la autorización. El mount local del framework es privado y requiere firma; la galería no depende de él. No pongas una caché pública delante de `/photos`, `/dashboard`, `/login` o respuestas con cookies. Si añades un límite de cuerpo en Caddy, debe permitir al menos 11 MiB por petición; Laravel acepta 16 MiB de formulario y valida 10 MiB de imagen.
+
+## 8. Comprobaciones después de instalar
+
+Desde la VM, el Host correcto evita el rechazo de hosts en producción:
+
+```sh
+curl -i -H 'Host: cookie-jar.jglz.io' http://10.0.2.167:8000/up
+curl -I https://cookie-jar.jglz.io/login
+curl -I https://cookie-jar.jglz.io/dashboard
+curl -I https://cookie-jar.jglz.io/photos/1
+```
+
+Espera `/up` 200; `/login` 200; dashboard y fotos sin sesión redirigen a `/login`. La foto 1 puede no existir todavía, pero un visitante anónimo no debe obtener bytes de imagen. Inicia sesión en el navegador: debe ir directo al dashboard vacío. Sube varias imágenes, arrastra otra, recarga y comprueba que siguen ordenadas y visibles. En Network, `/build/assets/...` y `/photos/<id>` deben dar 200 sin errores mixed-content/CSRF. Copia una URL de foto en una ventana privada: debe pedir login. `/register` debe dar 404. Verifica que ni `.env` ni rutas directas de `storage` sean accesibles. Reinicia el servicio y confirma persistencia.
+
+Si ves 419, comprueba dominio/HTTPS, cookies seguras y `TRUSTED_PROXIES`; no desactives CSRF. Un 502 de Caddy suele requerir revisar `systemctl status`, puerto, IP y firewall. Un 500 por assets requiere comprobar `public/build/manifest.json`, vista raíz, `APP_BASE_PATH` y permisos. En producción el manifest/vista se cachean al arrancar: reinicia después de cambiarlos.
+
+## 9. Actualizar sin perder SQLite ni fotos
+
+1. Compila y prueba un paquete nuevo, verifica su checksum y extrae en otro `releases/<RELEASE_NUEVA>` como en el paso 3. Crea los mismos enlaces `storage` y `.env` en la nueva release. No cambies los datos persistentes ni vuelvas a instalar el `.env.example` sobre la configuración real.
+2. Verifica un backup recuperable. Detén la app para una ventana de mantenimiento corta.
+3. Aplica migraciones usando **el binario nuevo** con su base nueva; luego cambia el symlink y arranca:
+
+```sh
+sudo systemctl stop cookie-jar
+cd /srv/cookie-jar/releases/<RELEASE_NUEVA>
+sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/releases/<RELEASE_NUEVA> /srv/cookie-jar/releases/<RELEASE_NUEVA>/cookie-jar migrate --force
+sudo ln -s /srv/cookie-jar/releases/<RELEASE_NUEVA> /srv/cookie-jar/current.new
+sudo mv -Tf /srv/cookie-jar/current.new /srv/cookie-jar/current
+sudo systemctl start cookie-jar
+sudo journalctl -u cookie-jar -n 50 --no-pager
+```
+
+Repite las comprobaciones HTTP y de fotos. Conserva la release anterior hasta validar. Volver el symlink solo revierte código/assets, **no** la base ni una migración incompatible; no ejecutes una restauración sin decidir qué datos se perderían. SQLite/fotos permanecen en `shared/storage` aunque cambies `current`.
+
+## 10. Snapshooter Agent y respaldos coherentes
+
+El [Agent oficial](https://docs.digitalocean.com/products/snapshooter/how-to/connect-using-agent/) inicia una conexión persistente saliente hacia Snapshooter: **no necesita un puerto SSH entrante para Snapshooter**. Necesita red saliente/DNS hacia su servicio y destino de backup. Desde su panel crea el token y copia el instalador generado para Linux amd64. Revísalo y ejecútalo en la VM solo cuando decidas instalar. No incluyas el token en Git o en esta guía. La documentación verifica el servicio automático con `systemctl status snapshooter`; el nombre es distinto de `cookie-jar`. La app no necesita permisos del agente.
+
+Configura un trabajo de archivos del Agent sobre un **conjunto consistente**, no una copia ciega de `database.sqlite` mientras se escribe. Respaldar SQLite sola en caliente puede omitir WAL; copiar el WAL y la base en momentos distintos tampoco garantiza coherencia. Además, SQLite y fotos tienen que corresponder al mismo instante.
+
+Para este demo sencillo se recomienda: detener `cookie-jar`, crear un conjunto de staging fuera del almacenamiento activo, usar el backup API de SQLite (`sqlite3 ... '.backup ...'`), copiar las fotos mientras la app sigue detenida, comprobar integridad, reiniciar la app y dejar que el trabajo de archivos de Snapshooter respalde ese conjunto **inmutable**. También se puede respaldar todo el directorio con la app detenida durante el trabajo completo. No elimines archivos WAL/SHM manualmente sobre una base activa.
+
+Ejemplo manual para preparar un conjunto; `<SET>` debe ser nuevo y no debe solaparse con `shared/storage`:
+
+```sh
+sudo install -d -o www-data -g www-data -m 0700 /srv/cookie-jar/backup-staging/<SET>
+sudo systemctl stop cookie-jar
+sudo -u www-data -g www-data sqlite3 /srv/cookie-jar/shared/storage/app/database.sqlite ".backup '/srv/cookie-jar/backup-staging/<SET>/database.sqlite'"
+sudo -u www-data -g www-data cp -a /srv/cookie-jar/shared/storage/app/private /srv/cookie-jar/backup-staging/<SET>/photos
+sudo -u www-data -g www-data sqlite3 /srv/cookie-jar/backup-staging/<SET>/database.sqlite 'PRAGMA integrity_check;'
+sudo systemctl start cookie-jar
+```
+
+Espera `ok`; si cualquier paso falla, no marques el conjunto como listo, revisa el error y devuelve el servicio al estado decidido. No sobreescribas un conjunto anterior. En el panel configura el trabajo de archivos para ese conjunto, el destino, cifrado, frecuencia y retención. Para automatizar staging con hooks usa únicamente los hooks documentados por el producto y prueba su comportamiento; esta guía no inventa una CLI de Snapshooter. No se ha ejecutado ningún trabajo real.
+
+Respalda además `/etc/cookie-jar/app.env`/`APP_KEY` con acceso restringido y cifrado, las unidades/Caddyfile y la versión del paquete o fuente+lockfiles necesarios para reproducirlo. El token del Agent se gestiona como secreto por separado. Los logs no son necesarios para reconstruir la galería. Un backup remoto de SQLite **sin** las fotos, o fotos sin SQLite, no recupera el estado completo.
+
+Antes de la presentación comprueba en Snapshooter éxito, hora, retención y capacidad real de descargar/restaurar un conjunto. Extrae una copia a un directorio de recuperación distinto, verifica SQLite y fotos. El script de simulación exige que esa copia recuperable coincida con los registros y SHA256 activos. No confundas staging en el mismo disco con un backup externo: perder la VM perdería ambos. La ventana de recuperación depende de los backups disponibles; no se prometen cinco minutos exactos.
+
+La activación y verificación de la simulación están únicamente en [DEMO-INCIDENT-AGENT.md](DEMO-INCIDENT-AGENT.md). Nunca uses el procedimiento sobre datos ajenos, un directorio compartido ni una SQLite que contenga otros usuarios. No borres respaldos, snapshots históricos ni puntos de recuperación.
+
+## 11. Administración por Tailscale
+
+Sí, un orb puede alcanzar la VM por Tailscale según [la documentación de Amp](https://ampcode.com/docs/orbs/customizing#use-tailscale). Primero prepara la VM Debian 13 amd64, únela a tu tailnet y autoriza al orb **solo** hacia esa VM y los puertos necesarios (SSH/Tailscale SSH y, si se decide, 8000 para verificación). Tailscale aporta conectividad, no una shell: hace falta SSH con identidad autorizada o Tailscale SSH y una política que lo permita, más permisos para instalar archivos y administrar systemd. Restringe las reglas y revoca el acceso temporal al terminar.
+
+El orb usa OIDC de alcance **de proyecto**, no workspace (este proyecto es personal), mediante `amp orb id-token --subject-scope project`. El nodo efímero `tag:cookie-jar-orb` tiene red TCP 22 y Tailscale SSH como root hacia `tag:cookie-jar-vm`; la VM es `100.90.216.32`. El cliente supervisado del orb usa userspace, no acepta DNS ni rutas y no usa exit node. En este orb link-local requiere `TS_ASSUME_NETWORK_UP_FOR_TEST=1` para que Tailscale no pause el cliente de control; no se desactiva ninguna validación OIDC, de host ni de política SSH. El tráfico Caddy→app usa LAN, no requiere abrir 8000 al orb. No pegues claves o tokens en un chat.
+
+## 12. Evidencia de esta entrega
+
+Laravel Rust 0.1.4 beta, Rust 1.100.1 sobre Debian 13 amd64; frontend Vue/Inertia compilado con Vite. Las rutas y comandos se contrastaron con el CLI real y las [guías oficiales de instalación](https://laravel.com/rust/docs), [filesystem](https://laravel.com/rust/docs/filesystem), [deploy](https://laravel.com/rust/docs/deployment), autenticación, sesiones y migraciones, además de documentación versionada dentro del crate 0.1.4. Caddy usa los [defaults oficiales de reverse_proxy](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy). Ver `docs/VERIFICATION.md` para resultados, runtime y limitaciones concretas, sin confundir comprobaciones en el orb con un despliegue real.

@@ -1,7 +1,14 @@
 /node_modules
+/target
+/public/build
+/.cargo/config.local.toml
+/.env.testing
+/.amp/in
 /public/hot
 /public/storage
 /storage/*.key
+/storage/app/*.sqlite*
+__pycache__/
 /vendor
 .env
 .env.backup

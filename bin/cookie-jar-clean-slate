@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Destructive manual reset: cookies only. No prompts, manifests or relationship checks.
+set -euo pipefail
+storage="$(dirname -- "$(readlink -f -- "$0")")/../storage"
+
+systemctl stop cookie-jar
+trap 'systemctl start cookie-jar' EXIT
+
+sqlite3 -bail "$storage/app/database.sqlite" <<'SQL'
+BEGIN IMMEDIATE;
+DELETE FROM jar_images;
+DELETE FROM jars;
+COMMIT;
+SQL
+rm -rf -- "$storage/app/private/jars/cookies"
+
+systemctl start cookie-jar
+trap - EXIT
+printf 'Galletas eliminadas. Login conservado; servicio iniciado. Recarga la galería.\n'

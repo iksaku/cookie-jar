@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mount, flushPromises } from "@vue/test-utils";
+import { http } from "@inertiajs/vue3";
+import { HttpResponseError } from "@inertiajs/core";
+import Dashboard from "../../resources/js/pages/Dashboard.vue";
+
+// Exercise the installed Inertia useHttp, replacing only its network boundary.
+vi.mock("@inertiajs/vue3", async (original) => ({
+    ...(await original()),
+    Head: { template: "<span />" },
+    router: { post: vi.fn() },
+}));
+const wrappers = [];
+let requests;
+const render = (photos = []) => {
+    const wrapper = mount(Dashboard, { props: { photos, name: "Jorge" } });
+    wrappers.push(wrapper);
+    return wrapper;
+};
+const file = (name) => new File(["png"], name, { type: "image/png" });
+const photo = (id) => ({
+    id,
+    url: `/photos/${id}`,
+    created_at: "2026-12-02T00:00:00Z",
+});
+const saved = (request, image) =>
+    request.resolve({ status: 200, headers: {}, data: JSON.stringify(image) });
+const failed = (request, status, errors = {}) =>
+    request.reject(
+        new HttpResponseError("Upload failed", {
+            status,
+            headers: {},
+            data: JSON.stringify({ errors }),
+        }),
+    );
+const names = (wrapper) =>
+    wrapper
+        .findAll("[data-upload-name]")
+        .map((node) => node.attributes("data-upload-name"));
+const drop = (wrapper, files) =>
+    wrapper.find("main").trigger("drop", { dataTransfer: { files } });
+
+beforeEach(() => {
+    requests = [];
+    URL.createObjectURL = vi.fn((file) => `blob:${file.name}`);
+    URL.revokeObjectURL = vi.fn();
+    http.setClient({
+        request(config) {
+            return new Promise((resolve, reject) =>
+                requests.push({ ...config, resolve, reject }),
+            );
+        },
+    });
+});
+afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()));
+
+describe("gallery uploads", () => {
+    it("preserves each selected card through out-of-order success, saving, validation errors, new batches and refreshed props", async () => {
+        const old = photo(3);
+        const wrapper = render([old]);
+        const picker = wrapper.find("input[type=file]");
+        const click = vi.spyOn(picker.element, "click");
+        await wrapper.find(".upload-button").trigger("click");
+        expect(click).toHaveBeenCalledOnce();
+        Object.defineProperty(picker.element, "files", {
+            value: [file("red.png"), file("blue.png"), file("green.png")],
+        });
+        await picker.trigger("change");
+        expect(
+            requests.map((request) => request.data.get("photo").name),
+        ).toEqual(["red.png", "blue.png", "green.png"]);
+        expect(
+            requests.every(
+                (request) =>
+                    request.method === "post" && request.url === "/photos",
+            ),
+        ).toBe(true);
+        const original = wrapper
+            .findAll(".upload-card")
+            .map((card) => card.element);
+        const red = wrapper.find('[data-upload-name="red.png"]');
+        const redImage = red.find("img");
+        Object.defineProperties(redImage.element, {
+            naturalWidth: { value: 400 },
+            naturalHeight: { value: 700 },
+        });
+        await redImage.trigger("load");
+        requests[0].onUploadProgress({
+            loaded: 37,
+            total: 100,
+            percentage: 37,
+        });
+        requests[1].onUploadProgress({
+            loaded: 81,
+            total: 100,
+            percentage: 81,
+        });
+        await flushPromises();
+        expect(
+            red.find('[role="progressbar"]').attributes("aria-valuenow"),
+        ).toBe("37");
+        expect(
+            wrapper
+                .find('[data-upload-name="blue.png"] [role="progressbar"]')
+                .attributes("aria-valuenow"),
+        ).toBe("81");
+        requests[0].onUploadProgress({
+            loaded: 100,
+            total: 100,
+            percentage: 100,
+        });
+        await flushPromises();
+        expect(red.text()).toContain("Guardando");
+        expect(red.find("img").attributes("src")).toBe("blob:red.png");
+        expect(red.attributes("data-photo-id")).toBeUndefined();
+        expect(
+            wrapper
+                .find('[aria-label="Galería de galletas"]')
+                .attributes("aria-busy"),
+        ).toBe("true");
+        saved(requests[1], photo(20)); // Blue finishes before red.
+        await flushPromises();
+        await wrapper.setProps({ photos: [photo(20), old] });
+        expect(wrapper.findAll('[data-photo-id="20"]')).toHaveLength(1);
+        expect(names(wrapper)).toEqual(["red.png", "blue.png", "green.png"]);
+        expect(requests.every((request) => !request.signal.aborted)).toBe(true);
+        failed(requests[2], 422, { photo: ["El contenido no es una imagen."] });
+        saved(requests[0], photo(21));
+        await flushPromises();
+        wrapper.findAll(".upload-card").forEach((card, index) => {
+            expect(card.element).toBe(original[index]);
+        });
+        expect(red.find("img").attributes()).toMatchObject({
+            src: "/photos/21",
+            width: "400",
+            height: "700",
+        });
+        expect(wrapper.find('[role="alert"]').text()).toContain(
+            "El contenido no es una imagen",
+        );
+        expect(
+            wrapper
+                .findAll("[data-photo-id]")
+                .map((card) => card.attributes("data-photo-id")),
+        ).toEqual(["21", "20", "3"]);
+        expect(
+            wrapper
+                .find('[aria-label="Galería de galletas"]')
+                .attributes("aria-busy"),
+        ).toBe("false");
+        await drop(wrapper, [file("yellow.png"), file("pink.png")]);
+        expect(names(wrapper)).toEqual([
+            "yellow.png",
+            "pink.png",
+            "red.png",
+            "blue.png",
+            "green.png",
+        ]);
+        saved(requests[4], photo(22));
+        saved(requests[3], photo(23));
+        await flushPromises();
+        await wrapper.setProps({
+            photos: [photo(23), photo(22), photo(21), photo(20), old],
+        });
+        expect(names(wrapper)).toEqual([
+            "yellow.png",
+            "pink.png",
+            "red.png",
+            "blue.png",
+            "green.png",
+        ]);
+        expect(wrapper.findAll(".photo")).toHaveLength(6);
+        await wrapper.find(".failed button").trigger("click");
+        expect(wrapper.findAll(".photo")).toHaveLength(5);
+    });
+
+    it("shows drop feedback and independent session errors without discarding other files", async () => {
+        const wrapper = render();
+        expect(wrapper.text()).toContain("Tu primera galleta va aquí.");
+        await wrapper.find("main").trigger("dragenter");
+        expect(wrapper.find(".drop-overlay").exists()).toBe(true);
+        await drop(wrapper, [file("cookie.png")]);
+        expect(wrapper.find(".drop-overlay").exists()).toBe(false);
+        failed(requests[0], 419);
+        await flushPromises();
+        expect(wrapper.find('[role="alert"]').text()).toContain(
+            "Tu sesión terminó",
+        );
+        await wrapper.find(".upload-state button").trigger("click");
+        expect(wrapper.find(".empty-state").exists()).toBe(true);
+    });
+
+    it("rejects unsupported files without sending and sorts persisted photos by date then ID", async () => {
+        const wrapper = render([
+            { id: 7, created_at: "2026-01-01", url: "/7" },
+            { id: 2, created_at: "2026-01-02", url: "/2" },
+            { id: 4, created_at: "2026-01-02", url: "/4" },
+        ]);
+        expect(
+            wrapper
+                .findAll("[data-photo-id]")
+                .map((node) => node.attributes("data-photo-id")),
+        ).toEqual(["4", "2", "7"]);
+        await drop(wrapper, [
+            new File(["svg"], "unsafe.svg", { type: "image/svg+xml" }),
+        ]);
+        expect(requests).toHaveLength(0);
+        expect(wrapper.find('[role="alert"]').text()).toContain("hasta 10 MB");
+    });
+});

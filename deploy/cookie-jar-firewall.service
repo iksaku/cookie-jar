@@ -1,0 +1,11 @@
+[Unit]
+Description=Cookie Jar - restrict port 8000 to LAN Caddy
+Before=cookie-jar.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/nft -f /etc/cookie-jar/firewall.nft
+RemainAfterExit=true
+
+[Install]
+WantedBy=multi-user.target

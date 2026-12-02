@@ -1,66 +1,60 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Cookie Jar · Laravel Rust
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Demo privado para una presentación de recuperación con Snapshooter. Laravel Rust **0.1.4 beta**, Inertia 3, Vue 3 y Tailwind CSS 4; SQLite y fotos privadas en disco local. Sin PHP, Jetstream, registro público, PostgreSQL, S3, Redis ni workers adicionales.
 
-## About Laravel
+## Desarrollo
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+Requiere Rust 1.99+ (probado con 1.100.1), compilador C/linker, Node 22.18+/24.11+/26 y npm. Desde la raíz:
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+```sh
+cp .env.example .env
+mkdir -p storage/app/private
+npm ci
+npm run build
+cargo run -- key:generate
+cargo run -- migrate
+read -rs -p 'Contraseña de demo: ' DEMO_PASSWORD; echo
+export DEMO_PASSWORD
+cargo run -- demo:user
+unset DEMO_PASSWORD
+cargo run
+```
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+`demo:user` crea `yo@jorgeglz.io`; si existe, no cambia su contraseña. La contraseña acordada se conserva en 1Password, nunca en este repositorio. Abre el puerto 8000 **solo en tu máquina de desarrollo**. Para HMR ejecuta `npm run dev` en otra terminal; no uses el archivo `public/hot` en producción.
 
-## Learning Laravel
+Después de iniciar sesión se abre `/dashboard`: selector múltiple «Subir galletas», drag-and-drop y galería masonry. Formatos JPG, PNG, GIF y WebP, hasta 10 MiB por archivo. Cada foto tiene una instancia independiente de **Inertia `useHttp`** y su propia petición: círculo con progreso real de transporte 0–100 %, estado «Guardando» al terminar el envío y foto persistida solo tras confirmar archivo + registro. Sin WebSockets, polling ni visitas de router que cancelen otra subida.
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+Los lotes nuevos aparecen antes que los anteriores. Durante la sesión, las tarjetas conservan identidad y orden de selección aunque terminen fuera de orden; éxito/error se resuelven por archivo, los errores se pueden quitar y los resultados no se duplican al actualizar props. Se conservan las dimensiones del preview al sustituirlo. **Tras recargar**, el servidor ordena por fecha e ID de guardado descendentes; el orden de selección no se persiste en el esquema. Esto prioriza estabilidad durante la subida sin añadir columnas de orden.
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+El servidor valida contenido y genera nombres aleatorios. SQLite guarda los registros; las fotos están en `storage/app/private/jars/cookies/<user-id>/`. `/photos/<id>` autentica y comprueba el propietario antes de servir bytes, con `Cache-Control: private, no-store`. No hay `storage:link` ni servidor público de fotos.
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains over 2000 video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+## Verificación
 
-## Laravel Sponsors
+```sh
+cargo test --locked
+cargo clippy --all-targets -- -D warnings
+npm test
+npm run build
+python3 -m unittest discover -s tests -p 'test_*.py' -v
+```
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the Laravel [Patreon page](https://patreon.com/taylorotwell).
+Los tests Rust usan SQLite aislada con migraciones y almacenamiento fake; los del incidente y limpieza manual solo usan directorios temporales. La prueba de limpieza requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
 
-### Premium Partners
+## Distribución y operación
 
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Cubet Techno Labs](https://cubettech.com)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[Many](https://www.many.co.uk)**
-- **[Webdock, Fast VPS Hosting](https://www.webdock.io/en)**
-- **[DevSquad](https://devsquad.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
-- **[OP.GG](https://op.gg)**
-- **[WebReinvent](https://webreinvent.com/?utm_source=laravel&utm_medium=github&utm_campaign=patreon-sponsors)**
-- **[Lendio](https://lendio.com)**
+- [Despliegue manual Debian 13 amd64, systemd, Caddy, respaldo y Tailscale](docs/DEPLOYMENT.md).
+- [Guía opt-in del agente de simulación](docs/DEMO-INCIDENT-AGENT.md). No es una instrucción automática de desarrollo. Solo se activa expresamente y exige respaldo recuperable verificado.
+- `bash scripts/package.sh` genera `target/cookie-jar-linux-amd64.tar.gz`. El paquete contiene binario, assets, vista raíz, script opcional y documentación; **no incorpora configuración ni datos**.
+- [Resultados de verificación, compatibilidad y caché de compilación](docs/VERIFICATION.md).
 
-## Contributing
+## Limpieza manual de la colección
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+En la VM, ejecuta `sudo cookie-jar-clean-slate` (`/usr/local/bin/cookie-jar-clean-slate`, enlace a `current/bin/cookie-jar-clean-slate`). Es una limpieza normal **destructiva, sin confirmación**, independiente del escenario de incidente. Detiene brevemente la app, vacía `jar_images` y `jars`, elimina todos los uploads bajo `storage/app/private/jars/cookies` y vuelve a arrancar el servicio. No filtra por propietario ni comprueba relaciones, manifiestos o backups. Puede ejecutarse repetidamente aunque la galería ya esté vacía.
 
-## Code of Conduct
+Conserva el archivo SQLite, las tablas de usuarios/sesiones/migraciones, contraseña, configuración, binario y respaldos. No reinicia la numeración de IDs. Recarga el dashboard después de ejecutarlo. Se instala siguiendo [DEPLOYMENT.md](docs/DEPLOYMENT.md); crear o instalar el comando no lo ejecuta ni programa limpiezas automáticas. El agente del escenario opt-in usa este mismo comando para el borrado, con autorización y backup verificado previamente según su guía.
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Esquema anterior
 
-## Security Vulnerabilities
+Las migraciones PHP originales están en `database/legacy-php/` únicamente como referencia. Las Rust conservan los nombres históricos de creación de `users`, `jars` y `jar_images`; agregan `user_id` nullable, `disk` y un índice de orden. Las fotos nuevas siempre reciben propietario. Las antiguas eran compartidas y permanecen sin dueño, invisibles hasta asignarlas explícitamente tras revisar su procedencia. `rust_sessions` evita reutilizar payloads PHP incompatibles.
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
-
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Esta entrega crea una SQLite nueva; no convierte automáticamente una base PostgreSQL/MySQL anterior. Si se necesita importar datos, hazlo primero sobre una copia: conserva IDs, hashes Bcrypt, fechas y rutas; ajusta las secuencias/IDs y el registro `migrations` según los archivos de origen. Verifica cada referencia a archivo. El código no utiliza las antiguas columnas de Jetstream ni ofrece 2FA, API tokens o perfiles. No apuntes al origen PHP esperando una conversión automática.

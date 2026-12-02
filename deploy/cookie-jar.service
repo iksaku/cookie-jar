@@ -1,0 +1,29 @@
+[Unit]
+Description=Cookie Jar - Laravel Rust demo
+Wants=network-online.target
+Requires=cookie-jar-firewall.service
+After=network-online.target cookie-jar-firewall.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/srv/cookie-jar/current
+Environment=APP_BASE_PATH=/srv/cookie-jar/current
+ExecStart=/srv/cookie-jar/current/cookie-jar
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/srv/cookie-jar/shared/storage
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
