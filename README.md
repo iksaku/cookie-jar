@@ -38,20 +38,19 @@ npm run build
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Los tests Rust usan SQLite aislada con migraciones y almacenamiento fake; los del incidente y limpieza manual solo usan directorios temporales. La prueba de limpieza requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
+Los tests Rust usan SQLite aislada con migraciones y almacenamiento fake; las pruebas Python solo usan directorios temporales. La prueba de limpieza manual requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
 
 ## Distribución y operación
 
 - [Despliegue manual Debian 13 amd64, systemd, Caddy, respaldo y Tailscale](docs/DEPLOYMENT.md).
-- [Guía opt-in del agente de simulación](docs/DEMO-INCIDENT-AGENT.md). No es una instrucción automática de desarrollo. Solo se activa expresamente y exige respaldo recuperable verificado.
-- `bash scripts/package.sh` genera `target/cookie-jar-linux-amd64.tar.gz`. El paquete contiene binario, assets, vista raíz, script opcional y documentación; **no incorpora configuración ni datos**.
+- `bash scripts/package.sh` genera `target/cookie-jar-linux-amd64.tar.gz`. El paquete contiene binario, assets, vista raíz, comando manual de limpieza y documentación operativa; **no incorpora configuración ni datos**.
 - [Resultados de verificación, compatibilidad y caché de compilación](docs/VERIFICATION.md).
 
 ## Limpieza manual de la colección
 
-En la VM, ejecuta `sudo cookie-jar-clean-slate` (`/usr/local/bin/cookie-jar-clean-slate`, enlace a `current/bin/cookie-jar-clean-slate`). Es una limpieza normal **destructiva, sin confirmación**, independiente del escenario de incidente. Detiene brevemente la app, vacía `jar_images` y `jars`, elimina todos los uploads bajo `storage/app/private/jars/cookies` y vuelve a arrancar el servicio. No filtra por propietario ni comprueba relaciones, manifiestos o backups. Puede ejecutarse repetidamente aunque la galería ya esté vacía.
+Para una limpieza manual de la colección, el operador puede ejecutar en la VM `sudo cookie-jar-clean-slate` (`/usr/local/bin/cookie-jar-clean-slate`, enlace a `current/bin/cookie-jar-clean-slate`). Es un comando **destructivo, sin confirmación**. Detiene brevemente la app, vacía `jar_images` y `jars`, elimina todos los uploads bajo `storage/app/private/jars/cookies` y vuelve a arrancar el servicio. No filtra por propietario ni comprueba relaciones, manifiestos o backups. Puede ejecutarse repetidamente aunque la galería ya esté vacía.
 
-Conserva el archivo SQLite, las tablas de usuarios/sesiones/migraciones, contraseña, configuración, binario y respaldos. No reinicia la numeración de IDs. Recarga el dashboard después de ejecutarlo. Se instala siguiendo [DEPLOYMENT.md](docs/DEPLOYMENT.md); crear o instalar el comando no lo ejecuta ni programa limpiezas automáticas. El agente del escenario opt-in usa este mismo comando para el borrado, con autorización y backup verificado previamente según su guía.
+Conserva el archivo SQLite, las tablas de usuarios/sesiones/migraciones, contraseña, configuración, binario y respaldos. No reinicia la numeración de IDs. Recarga el dashboard después de ejecutarlo. Se instala siguiendo [DEPLOYMENT.md](docs/DEPLOYMENT.md); crear o instalar el comando no lo ejecuta ni programa limpiezas automáticas.
 
 ## Esquema anterior
 

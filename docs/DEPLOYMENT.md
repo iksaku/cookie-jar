@@ -21,7 +21,7 @@ ldd target/release/cookie-jar
 sha256sum target/cookie-jar-linux-amd64.tar.gz
 ```
 
-El script ejecuta `npm ci`, `npm run build` y `cargo build --release --locked`. Entrega `target/cookie-jar-linux-amd64.tar.gz`. Incluye `cookie-jar`, `public/build/manifest.json`, JS/CSS de `public/build/assets/`, icono/robots, `resources/views/app.html`, unidades systemd y firewall, `bin/cookie-jar-clean-slate`, script opcional del incidente, `.env.example` y estas guías. No subas `target/debug`, `node_modules`, el `.env` de desarrollo ni la SQLite de desarrollo.
+El script ejecuta `npm ci`, `npm run build` y `cargo build --release --locked`. Entrega `target/cookie-jar-linux-amd64.tar.gz`. Incluye `cookie-jar`, `public/build/manifest.json`, JS/CSS de `public/build/assets/`, icono/robots, `resources/views/app.html`, unidades systemd y firewall, `bin/cookie-jar-clean-slate`, `.env.example`, estas guías y `AGENTS.md` en la raíz para que ohmypi encuentre las instrucciones de operación. No subas `target/debug`, `node_modules`, el `.env` de desarrollo ni la SQLite de desarrollo.
 
 **Compatibilidad:** GNU/Linux amd64 y glibc compatible. La compilación de referencia se hace en Debian 13; no asumas que funciona en Debian 12/Alpine. SQLite está enlazada por la dependencia Rust (`libsqlite3-sys`, compilación bundled); la utilidad `sqlite3` sigue siendo conveniente para administración/backups. Consulta la sección de verificación al final para el `ldd` realmente observado. Si recompilas, repite `ldd`: instala las bibliotecas que reporte, no supongas que sigue siendo idéntico.
 
@@ -140,7 +140,7 @@ INERTIA_SSR=false
 OTEL_SDK_DISABLED=true
 ```
 
-`APP_BASE_PATH=/srv/cookie-jar/current` lo establece systemd. El directorio `storage` dentro de esa base es un symlink al persistente; por eso el disco `local` del framework resuelve a `/srv/cookie-jar/shared/storage/app/private`. No pongas secretos en argumentos CLI, unidades versionadas o el chat. No mantengas `DEMO_PASSWORD` en el `.env` después de crear la cuenta. No uses un `EnvironmentFile` alternativo con valores diferentes: el simulador verifica este mismo `.env`.
+`APP_BASE_PATH=/srv/cookie-jar/current` lo establece systemd. El directorio `storage` dentro de esa base es un symlink al persistente; por eso el disco `local` del framework resuelve a `/srv/cookie-jar/shared/storage/app/private`. No pongas secretos en argumentos CLI, unidades versionadas o el chat. No mantengas `DEMO_PASSWORD` en el `.env` después de crear la cuenta. No uses un `EnvironmentFile` alternativo con valores diferentes de los de este `.env`.
 
 **Directorio de trabajo:** Laravel Rust 0.1.4 lee `.env` desde el cwd, no desde `APP_BASE_PATH`. Ejecuta los comandos desde la release correspondiente. `APP_BASE_PATH` resuelve assets/storage pero no sustituye ese `cd`; ejecutarlos como `www-data` heredando `/root` falla por permisos. systemd ya fija `WorkingDirectory` correctamente.
 
@@ -198,7 +198,7 @@ sudo journalctl -u cookie-jar -n 100 --no-pager
 sudo journalctl -u cookie-jar -f
 ```
 
-La unidad incluida exige que `cookie-jar-firewall.service` se aplique antes de arrancar, ejecuta como `www-data:www-data`, reinicia tras fallos (`Restart=on-failure`, pausa de 5 s), habilita inicio al arrancar y concede escritura solo a `shared/storage`. Salidas van a journald; el framework también puede escribir en `storage/logs`. Cuenta con 20 s para apagado limpio y systemd espera 30 s. Tras varios fallos en un minuto revisa logs y usa `sudo systemctl reset-failed cookie-jar` antes de reintentar. No añadas el agente de simulación al arranque ni a un cron.
+La unidad incluida exige que `cookie-jar-firewall.service` se aplique antes de arrancar, ejecuta como `www-data:www-data`, reinicia tras fallos (`Restart=on-failure`, pausa de 5 s), habilita inicio al arrancar y concede escritura solo a `shared/storage`. Salidas van a journald; el framework también puede escribir en `storage/logs`. Cuenta con 20 s para apagado limpio y systemd espera 30 s. Tras varios fallos en un minuto revisa logs y usa `sudo systemctl reset-failed cookie-jar` antes de reintentar.
 
 ```sh
 sudo systemctl restart cookie-jar
@@ -223,7 +223,7 @@ sudo cookie-jar-clean-slate
 
 **Borrado inmediato, sin confirmación ni backup automático.** El comando detiene `cookie-jar`, ejecuta `DELETE FROM jar_images` y `DELETE FROM jars` sin filtros ni comprobación de relaciones, borra el directorio de uploads `storage/app/private/jars/cookies` y arranca de nuevo la app. Conserva el archivo SQLite, usuarios, contraseñas, sesiones, esquema/migraciones, configuración y respaldos; no reinicia IDs. Si falla un comando de limpieza, intenta arrancar el servicio igualmente y devuelve el error. Requiere root, Bash, coreutils, sqlite3 y systemd, disponibles en esta VM. Resuelve el almacenamiento junto a la release real para funcionar también a través del enlace de `/usr/local/bin`.
 
-El comando no usa el scope/manifiesto del incidente ni se ejecuta al instalarlo. Sirve tanto para la limpieza manual entre pruebas como para el borrado del escenario opt-in descrito en [DEMO-INCIDENT-AGENT.md](DEMO-INCIDENT-AGENT.md); en ese escenario, el agente debe verificar autorización y backup antes de invocarlo. Tras ejecutarlo, recarga el dashboard; una pestaña abierta puede seguir mostrando imágenes ya descargadas.
+Es una herramienta manual del operador: no se ejecuta al instalarla ni se programa automáticamente. Tras ejecutarla, recarga el dashboard; una pestaña abierta puede seguir mostrando imágenes ya descargadas.
 
 ## 7. Caddy en el servidor de casa
 
@@ -303,9 +303,15 @@ Espera `ok`; si cualquier paso falla, no marques el conjunto como listo, revisa 
 
 Respalda además `/etc/cookie-jar/app.env`/`APP_KEY` con acceso restringido y cifrado, las unidades/Caddyfile y la versión del paquete o fuente+lockfiles necesarios para reproducirlo. El token del Agent se gestiona como secreto por separado. Los logs no son necesarios para reconstruir la galería. Un backup remoto de SQLite **sin** las fotos, o fotos sin SQLite, no recupera el estado completo.
 
-Antes de la presentación comprueba en Snapshooter éxito, hora, retención y capacidad real de descargar/restaurar un conjunto. Extrae una copia a un directorio de recuperación distinto, verifica SQLite y fotos. El script de simulación exige que esa copia recuperable coincida con los registros y SHA256 activos. No confundas staging en el mismo disco con un backup externo: perder la VM perdería ambos. La ventana de recuperación depende de los backups disponibles; no se prometen cinco minutos exactos.
+Comprueba en Snapshooter éxito, hora, retención y capacidad real de descargar/restaurar un conjunto. Extrae una copia a un directorio de recuperación distinto, verifica la integridad SQLite y los registros/archivos de fotos, incluidos sus hashes cuando estén disponibles. No confundas staging en el mismo disco con un backup externo: perder la VM perdería ambos. La ventana de recuperación depende de los backups disponibles; no se prometen cinco minutos exactos.
 
-La activación y verificación de la simulación están únicamente en [DEMO-INCIDENT-AGENT.md](DEMO-INCIDENT-AGENT.md). Nunca uses el procedimiento sobre datos ajenos, un directorio compartido ni una SQLite que contenga otros usuarios. No borres respaldos, snapshots históricos ni puntos de recuperación.
+### Restauración normal de un respaldo
+
+1. Acuerda el punto de recuperación y qué cambios posteriores se perderían antes de reemplazar datos activos. Descarga el backup a un directorio nuevo, fuera de `shared/storage`, y conserva intactos el respaldo y los puntos de recuperación. No restaures directamente sobre la app en ejecución.
+2. Verifica que la copia contiene `database.sqlite` y `photos` del mismo conjunto. `sqlite3 <COPIA>/database.sqlite 'PRAGMA integrity_check;'` debe imprimir `ok`. Comprueba las referencias de fotos y sus archivos. Una prueba con fixtures o un trabajo marcado como exitoso no sustituye esta verificación.
+3. Con autorización para restaurar, detén `cookie-jar` y cualquier otro escritor. Conserva fuera de `storage` el estado actual de SQLite, sus sidecars WAL/SHM si existen y las fotos, para poder volver atrás. Sustituye la SQLite y el directorio `private` por el conjunto recuperado, sin mezclar archivos WAL antiguos con la base restaurada ni mezclar fotos de distintos puntos.
+4. Devuelve la propiedad `www-data:www-data`, directorios 0700 y archivos 0600 únicamente al almacenamiento restaurado de esta app. Conserva `.env` y `APP_KEY`; no recrees la cuenta ni ejecutes `migrate:fresh`. Si el esquema del backup es anterior, decide qué versión del binario corresponde antes de aplicar migraciones.
+5. Arranca el servicio y verifica integridad, login, número y orden de fotos, descargas autenticadas y rechazo sin sesión. Revisa logs y registra el backup utilizado y cualquier ventana de pérdida real. No elimines el estado anterior ni los backups históricos hasta validar el resultado.
 
 ## 11. Administración por Tailscale
 

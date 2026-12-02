@@ -1,6 +1,6 @@
 # Verificación de la migración
 
-Comprobaciones realizadas el 2 de diciembre de 2026. Las pruebas automatizadas y compilación se ejecutaron en un orb Debian 13 Trixie amd64; el despliegue y las comprobaciones públicas posteriores se detallan abajo por separado. Laravel Rust 0.1.4 beta; Rust 1.100.1, Node 26.13.1, Inertia Vue 3.11.0, Vue 3, Tailwind CSS 4 y Vite 8.4.1. No se ha ejecutado ningún incidente o restauración real.
+Comprobaciones realizadas el 2 de diciembre de 2026. Las pruebas automatizadas y compilación se ejecutaron en un orb Debian 13 Trixie amd64; el despliegue y las comprobaciones públicas posteriores se detallan abajo por separado. Laravel Rust 0.1.4 beta; Rust 1.100.1, Node 26.13.1, Inertia Vue 3.11.0, Vue 3, Tailwind CSS 4 y Vite 8.4.1. Estas comprobaciones no acreditan una restauración real de Snapshooter.
 
 ## Pruebas ejecutadas
 
@@ -8,8 +8,8 @@ Comprobaciones realizadas el 2 de diciembre de 2026. Las pruebas automatizadas y
 - `cargo clippy --all-targets -- -D warnings`: aprobado, sin warnings.
 - `npm test`: **3 pruebas Vue aprobadas**, usando el `useHttp` real instalado y sustituyendo únicamente la frontera de transporte. Cubren selector múltiple, drag-and-drop, progreso independiente, distinción entre transporte completo y confirmación del servidor, azul terminando antes que rojo, éxito/error mezclados, identidad DOM, dimensiones, nuevos lotes, props sin duplicados y errores de sesión/validación.
 - `npm run build`: aprobado; genera manifest, CSS Tailwind y JS Vue/Inertia en `public/build`.
-- `python3 -m unittest discover -s tests -p 'test_*.py' -v`: **4 pruebas aprobadas** sobre SQLite y archivos temporales exclusivamente: tres del incidente y una del comando manual. El incidente cubre vaciado limitado al manifiesto, conservación de cuenta/frascos/backup/archivos ajenos, recuperación exacta y rechazo de scope, confirmación, backup, traversal, symlinks y corrupción. La limpieza manual cubre vaciado incondicional de fotos/frascos, uploads sin fila u ocultos, repetición con galería vacía y conservación exacta de usuarios/contraseña, sesiones, migraciones, configuración, otros archivos y backup; ejecuta SQLite y borrado reales y sustituye solo systemd.
-- `bash scripts/package.sh`: aprobado. Tar con ejecutable, assets, vista raíz, unidad systemd, script opt-in y documentación. Inspeccionado para comprobar que no incluye `.env`, SQLite, fotos privadas, fuentes Rust, `node_modules` ni cachés de compilación.
+- `python3 -m unittest discover -s tests -p 'test_*.py' -v`: **4 pruebas aprobadas** sobre SQLite y archivos temporales exclusivamente. Cubren las utilidades locales y el comando de limpieza manual, incluyendo conservación de cuenta y backup, recuperación de fixtures, rechazo de rutas inseguras y corrupción. La limpieza manual cubre vaciado incondicional de fotos/frascos, uploads sin fila u ocultos, repetición con galería vacía y conservación exacta de usuarios/contraseña, sesiones, migraciones, configuración, otros archivos y backup; ejecuta SQLite y borrado reales y sustituye solo systemd.
+- `bash scripts/package.sh`: aprobado. Tar con ejecutable, assets, vista raíz, unidades systemd, comando manual de limpieza y documentación operativa. Inspeccionado para comprobar que no incluye `.env`, SQLite, fotos privadas, fuentes Rust, `node_modules` ni cachés de compilación.
 - `npm audit --omit=dev`: **0 vulnerabilidades**. La auditoría completa informa **5 moderadas de desarrollo** en la cadena de `@vue/test-utils` → `js-beautify`/`editorconfig`/`glob`/`minimatch`. No se han ocultado mediante overrides incompatibles; no forman parte del bundle ni del paquete de ejecución.
 
 ## Paquete y runtime reales
@@ -31,7 +31,7 @@ libc.so.6
 /lib64/ld-linux-x86-64.so.2
 ```
 
-SQLite está bundled en la dependencia Rust; no requiere `libsqlite3.so` en este build. No se requiere OpenSSL dinámico, PHP, Node ni Rust para ejecutar el paquete. La utilidad `sqlite3` y Python 3 son herramientas operativas para backup/comprobación y el incidente opcional. El paquete **sí requiere** sus assets, manifest y `resources/views/app.html` junto al binario, más configuración y almacenamiento persistente creados por el operador. No se usa SSR ni servicio Node. Las fuentes de interfaz son del sistema, sin dependencia de un CDN de fuentes.
+SQLite está bundled en la dependencia Rust; no requiere `libsqlite3.so` en este build. No se requiere OpenSSL dinámico, PHP, Node ni Rust para ejecutar el paquete. La utilidad `sqlite3` y Python 3 son herramientas operativas para backup/comprobación. El paquete **sí requiere** sus assets, manifest y `resources/views/app.html` junto al binario, más configuración y almacenamiento persistente creados por el operador. No se usa SSR ni servicio Node. Las fuentes de interfaz son del sistema, sin dependencia de un CDN de fuentes.
 
 La unidad se comprobó con `systemd-analyze verify` sustituyendo únicamente las rutas de instalación por rutas existentes del fixture local; no se instaló ni arrancó la unidad de producción. `User=www-data` y `Group=www-data` se resuelven por nombre. El procedimiento de preparación se ejecutó con NSS y comandos de cuentas simulados: creación ausente, repetición idempotente, IDs no estándar conservados, grupo primario diferente permitido y rechazo de UID/GID privilegiado o shell de login. No se crearon/modificaron cuentas Unix reales.
 
@@ -68,11 +68,11 @@ Los archivos operativos y la documentación final se mantienen junto a la releas
 
 ### Limpieza normal posterior al despliegue
 
-El usuario pidió eliminar las tres fotos de verificación, fuera del escenario caótico. Se borraron solo los IDs 1/2/3 y sus archivos tras identificar sus hashes; se conservaron cuenta, frasco, configuración y respaldos. El smoke HTTPS posterior pasó con `dashboard (0 photos)`. Esa fue una limpieza puntual, no una ejecución del simulador.
+El usuario pidió eliminar las tres fotos de verificación. Se borraron solo los IDs 1/2/3 y sus archivos tras identificar sus hashes; se conservaron cuenta, frasco, configuración y respaldos. El smoke HTTPS posterior pasó con `dashboard (0 photos)`. Esa fue una limpieza puntual.
 
 Después solicitó un comando manual recurrente, directo y sin comprobar relaciones, conservando el login. Se creó `bin/cookie-jar-clean-slate` y se instaló ejecutable `root:root` 0755 en la release, con enlace `/usr/local/bin/cookie-jar-clean-slate`. SHA256 local y remoto coincidentes; `bash -n` aprobado. El comando elimina únicamente `jar_images`, `jars` y el árbol de uploads de cookies, deteniendo/arrancando la app alrededor de la limpieza. La prueba aislada ejecutó el comando dos veces y aprobó; **no se ejecutó el nuevo comando sobre producción al instalarlo**, ni se borraron las fotos que el usuario pudiera haber subido después de la limpieza puntual.
 
-La guía opt-in está en `/srv/cookie-jar/current/docs/DEMO-INCIDENT-AGENT.md`, no en un `AGENTS.md` de carga automática. A petición del usuario, ahora indica usar el comando instalado para simular el borrado, conservando autorización y backup recuperable como requisitos del agente. Se validó en un fixture desechable la comprobación Python publicada en la guía (acepta backup íntegro y rechaza corrupción), seguida de limpieza con el comando real y recuperación de SQLite/fotos: `verify` confirmó filas, frascos, IDs, hashes y cuenta contra el manifiesto. Solo se sustituyó systemd; no se ejecutó el escenario en la VM.
+El `AGENTS.md` de la raíz, incluido también en el paquete y en `/srv/cookie-jar/current/AGENTS.md`, enlaza únicamente las guías de deployment y verificación para que ohmypi encuentre la orientación operativa normal. La documentación de backups y restauración normal se conserva en `DEPLOYMENT.md`.
 
 ## Precompilación y límites pendientes
 
@@ -82,4 +82,4 @@ Para futuras actualizaciones: incorporar cambios posteriores si los hay, ejecuta
 
 Tailscale/OIDC quedó configurado por el usuario y se verificó el acceso del nodo efímero del orb. No se cambiaron políticas de la tailnet ni se solicitó un token de administración. El sujeto OIDC de un proyecto personal incluye `user:<owner-id>:project:<project-id>`, no un workspace ficticio. `TRUSTED_PROXIES=10.0.2.4` está configurado para Caddy.
 
-Quedan pendientes configurar/verificar Snapshooter y recuperar una copia de un backup remoto antes de autorizar la simulación. No se instaló el Agent ni se ejecutó un backup o restauración real. Los fixtures del incidente no sustituyen una restauración real de Snapshooter. La procedencia remota y capacidad de recuperar el backup son prerrequisitos manuales de su guía opt-in.
+Las pruebas locales con fixtures no sustituyen una restauración real de Snapshooter. La procedencia remota, integridad y capacidad de recuperar SQLite y fotos deben comprobarse sobre el backup elegido; estas verificaciones de la aplicación no certifican el trabajo externo de backup/restauración.
