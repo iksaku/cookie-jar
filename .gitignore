@@ -4,6 +4,7 @@
 /.cargo/config.local.toml
 /.env.testing
 /.amp/in
+/.amp/portals/
 /public/hot
 /public/storage
 /storage/*.key

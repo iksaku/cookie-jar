@@ -83,3 +83,37 @@ Para futuras actualizaciones: incorporar cambios posteriores si los hay, ejecuta
 Tailscale/OIDC quedó configurado por el usuario y se verificó el acceso del nodo efímero del orb. No se cambiaron políticas de la tailnet ni se solicitó un token de administración. El sujeto OIDC de un proyecto personal incluye `user:<owner-id>:project:<project-id>`, no un workspace ficticio. `TRUSTED_PROXIES=10.0.2.4` está configurado para Caddy.
 
 Las pruebas locales con fixtures no sustituyen una restauración real de Snapshooter. La procedencia remota, integridad y capacidad de recuperar SQLite y fotos deben comprobarse sobre el backup elegido; estas verificaciones de la aplicación no certifican el trabajo externo de backup/restauración.
+
+## Hooks de Amp orbs · 3 de diciembre de 2026
+
+Comprobación independiente en un orb Debian 13 amd64 nuevo, sin Rust ni dependencias del
+proyecto. No se accedió a la VM, Tailscale ni Snapshooter. Se añadieron `.agents/setup`,
+`.agents/resume` y el pin `rust-toolchain.toml`; el README describe su contrato.
+
+- Setup instaló Rust 1.100.1 con Clippy/rustfmt, los paquetes ausentes `pkg-config` y
+  `sqlite3`, descargó los lockfiles y compiló los assets. La instalación inicial tardó
+  **40,18 s**. Node **26.13.1** ya era compatible y se conservó; la rama alternativa que
+  instala Node 24.11.0 no se ejercitó. La versión final limita Cargo al target nativo y
+  prefiere la caché npm; dos ejecuciones posteriores tardaron **13,10 s** y **7,14 s**.
+- Una shell nueva no interactiva de login con entorno mínimo encontró Rust/Cargo bajo
+  `~/.cargo/bin`, Node/npm y SQLite; las versiones de Rust, Cargo, Clippy y rustfmt se
+  comprobaron sin hacer `source` en la shell de prueba.
+- `cargo test --locked --offline -j 2`: **4 pruebas HTTP aprobadas**, compilación inicial
+  de aproximadamente **4 min 16 s**. Confirma que las dependencias descargadas bastan
+  para compilar/probar sin red. Esa compilación se hizo como verificación, **no** dentro
+  de setup; los snapshots futuros no prometen una caché Rust precompilada.
+- `npm test`: **3 pruebas aprobadas**; `npm run build` aprobado en cada ejecución de setup.
+  `python3 -m unittest discover -s tests -p 'test_*.py' -v`: **4 pruebas aprobadas**.
+- Resume se ejecutó dos veces directamente: **0,03 s** y **0,02 s**. Un fixture aislado
+  verificó además ejecución desde otro cwd, creación del `.env` ausente con modo **0600**,
+  creación de carpetas y conservación byte por byte de configuración personalizada,
+  SQLite con datos y una foto después de repetir el hook. No se crean claves ni usuarios.
+- `bash -n .agents/setup .agents/resume` y `git diff --check`: aprobados. Ambos hooks tienen
+  modo **0755**; `.amp/portals/` está ignorado.
+
+Estas son ejecuciones locales de los hooks, **no** una publicación/restauración de snapshot
+compartido ni un ciclo real de pausa/despertar de Amp. La configuración solo alcanza futuros
+orbs cuando se incorpora a la rama base del proyecto; después falta iniciar un orb nuevo y
+comprobar los logs del ciclo administrado por Amp. No se cambió la configuración compartida
+del proyecto ni se eliminó ningún snapshot. Nada de esto acredita una restauración de
+Snapshooter ni cambia el demo desplegado.

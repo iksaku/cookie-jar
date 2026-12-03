@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+
+# Only local runtime scaffolding: no downloads, compilation, credentials or live services.
+if [[ ! -f .env ]]; then
+    (umask 077; cp -- .env.example .env)
+fi
+mkdir -p storage/app/private storage/framework storage/logs
+printf 'Cookie Jar runtime directories ready; existing configuration and data preserved.\n'

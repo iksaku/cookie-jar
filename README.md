@@ -57,3 +57,31 @@ Conserva el archivo SQLite, las tablas de usuarios/sesiones/migraciones, contras
 Las migraciones PHP originales están en `database/legacy-php/` únicamente como referencia. Las Rust conservan los nombres históricos de creación de `users`, `jars` y `jar_images`; agregan `user_id` nullable, `disk` y un índice de orden. Las fotos nuevas siempre reciben propietario. Las antiguas eran compartidas y permanecen sin dueño, invisibles hasta asignarlas explícitamente tras revisar su procedencia. `rust_sessions` evita reutilizar payloads PHP incompatibles.
 
 Esta entrega crea una SQLite nueva; no convierte automáticamente una base PostgreSQL/MySQL anterior. Si se necesita importar datos, hazlo primero sobre una copia: conserva IDs, hashes Bcrypt, fechas y rutas; ajusta las secuencias/IDs y el registro `migrations` según los archivos de origen. Verifica cada referencia a archivo. El código no utiliza las antiguas columnas de Jetstream ni ofrece 2FA, API tokens o perfiles. No apuntes al origen PHP esperando una conversión automática.
+
+## Amp orbs
+
+`.agents/setup` instala los paquetes de compilación/pruebas que falten, Rust **1.100.1**
+con Clippy/rustfmt y, solo si Node no es compatible, Node **24.11.0** con checksum oficial.
+Descarga las dependencias de ambos lockfiles y compila los assets. No compila todo Rust:
+`cargo test --locked` o `cargo build --locked` reutilizan el registro descargado y cualquier
+caché existente en `~/.cargo/build/laravel-rust`. No se necesita PHP, Composer, Redis,
+PostgreSQL, Docker ni acceso a la VM para preparar este checkout.
+
+Amp guarda el resultado de setup en su snapshot del proyecto. Un snapshot exacto omite
+setup; uno desactualizado vuelve a ejecutarlo sobre las herramientas/cachés conservadas.
+Los hooks deben llegar a la rama base del proyecto para preparar futuros orbs; un commit
+local o una ejecución manual no publica ni comprueba ese snapshot.
+
+`.agents/resume` se ejecuta después de activar/restaurar el orb y en cada despertar:
+crea `.env` desde el ejemplo **solo si falta**, con permisos privados, y las carpetas locales
+de almacenamiento. No descarga, migra, crea usuarios, genera claves ni arranca servicios.
+Completa una vez los pasos `key:generate`, `migrate` y `demo:user` de Desarrollo usando
+credenciales propias del orb, nunca las del demo desplegado. Configuración, SQLite y fotos
+existentes no se sustituyen al repetir los hooks. Setup no escribe claves ni sesiones que
+puedan quedar compartidas en un snapshot.
+
+Para comprobarlos localmente, ejecuta `.agents/setup` dos veces y `.agents/resume` dos veces.
+Esto comprueba repetición e inicialización, **no** una restauración real de snapshot ni un
+ciclo real de pausa/despertar de Amp. Consulta los logs de hooks en
+`~/.cache/amp/logs/setup.log` y `resume.log`. Los orbs de Amp son independientes de los
+respaldos de Snapshooter y estos hooks no administran el demo en producción.

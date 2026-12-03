@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$repo_root"
+SECONDS=0
+step() { printf '[setup +%ss] %s\n' "$SECONDS" "$*"; }
+
+step 'Checking system build and test tools'
+packages=()
+for package in build-essential pkg-config ca-certificates curl xz-utils sqlite3 python3; do
+    if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+        packages+=("$package")
+    fi
+done
+if ((${#packages[@]})); then
+    sudo apt-get update
+    sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+fi
+
+mkdir -p .amp/in/orb-backup
+downloads="$(mktemp -d "$repo_root/.amp/in/orb-backup/setup.XXXXXX")"
+trap 'rm -rf -- "$downloads"' EXIT
+
+step 'Installing the pinned Rust toolchain'
+export PATH="$HOME/.cargo/bin:$PATH"
+if ! command -v rustup >/dev/null 2>&1; then
+    curl --compressed --fail --silent --show-error --location https://sh.rustup.rs -o "$downloads/rustup.sh"
+    sh "$downloads/rustup.sh" -y --profile minimal --default-toolchain none
+fi
+# Rustup installs the version and components declared in rust-toolchain.toml.
+rustup show active-toolchain
+
+step 'Checking Node compatibility'
+if ! command -v npm >/dev/null 2>&1 || ! node -e '
+    const [major, minor] = process.versions.node.split(".").map(Number);
+    process.exit((major === 22 && minor >= 18) || (major === 24 && minor >= 11) || major >= 26 ? 0 : 1);
+'; then
+    case "$(uname -m)" in
+        x86_64) arch=x64 ;;
+        aarch64) arch=arm64 ;;
+        *) printf 'Unsupported Node architecture\n' >&2; exit 1 ;;
+    esac
+    archive="node-v24.11.0-linux-$arch.tar.xz"
+    curl --compressed --fail --silent --show-error --location "https://nodejs.org/dist/v24.11.0/$archive" -o "$downloads/$archive"
+    curl --compressed --fail --silent --show-error --location https://nodejs.org/dist/v24.11.0/SHASUMS256.txt -o "$downloads/SHASUMS256.txt"
+    (cd "$downloads"; grep "  $archive\$" SHASUMS256.txt | sha256sum --check -)
+    sudo tar -xJf "$downloads/$archive" -C /usr/local --strip-components=1
+fi
+
+step 'Downloading locked dependencies (without a full Rust compilation)'
+cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+npm ci --prefer-offline --no-audit --no-fund
+step 'Building frontend assets'
+npm run build
+step 'Ready: toolchains, dependency caches and frontend assets can be snapshotted'
