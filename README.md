@@ -38,7 +38,12 @@ npm run build
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Los tests Rust usan SQLite aislada con migraciones y almacenamiento fake; las pruebas Python solo usan directorios temporales. La prueba de limpieza manual requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
+Los tests Rust usan SQLite en memoria con migraciones y almacenamiento fake, sin requerir `.env`; las pruebas Python solo usan directorios temporales. La prueba de limpieza manual requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
+
+GitHub Actions ejecuta estas comprobaciones en cada pull request y push a `main`, además
+de `cargo fmt --all -- --check` y `cargo build --locked`. CI usa Ubuntu 24.04, el Rust
+fijado en `rust-toolchain.toml` y Node 24 LTS, con dependencias de los lockfiles. No necesita
+secretos ni acceso a la VM y no despliega ni genera un paquete de distribución Debian 13.
 
 ## Distribución y operación
 
