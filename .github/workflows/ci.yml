@@ -45,6 +45,9 @@ jobs:
         run: npm ci
 
       - name: Test Vue upload flows
+        env:
+          # Vitest uses Vite's serve mode, but does not run an HMR server.
+          LARAVEL_BYPASS_ENV_CHECK: '1'
         run: npm test
 
       - name: Build frontend assets
