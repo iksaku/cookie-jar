@@ -181,3 +181,45 @@ upstream. Los siete `SKILL.md` y el helper coinciden byte por byte con la revisi
 oficial consultada. Se verificaron los enlaces locales de `AGENTS.md`, la sintaxis y
 ejecución del helper (localiza `docs/upgrade.md` del crate 0.2.0 resuelto) y la carga
 de los siete skills. No se creó una programación mensual desde este thread.
+
+## Preparación de auto-deploy OIDC · 4 de diciembre de 2026 (UTC)
+
+Se amplió `.github/workflows/ci.yml` y se implementó el helper de releases,
+con [guía de confianza, activación y recuperación](AUTO_DEPLOY.md). No se contactó
+la VM, no se cambió configuración de GitHub/Tailscale y no se ejecutó ningún deploy.
+Cada push a `main` llama al CI existente, empaqueta solo si pasa y despliega después,
+sin variable de activación ni aprobación manual por ejecución. Sigue sin incorporarse
+el workflow a `main` remoto; antes deben configurarse OIDC, Tailscale, environment y VM.
+
+Por petición posterior del propietario se simplificó a **SSH directo como root**:
+sin cuenta dedicada, shell restringida ni sudoers. Se retiraron los ocho tests nuevos
+del helper y la repetición de suites en deploy. Todo se consolidó en **un único
+workflow `ci.yml`** con sus comprobaciones existentes en `checks`, `package` que
+depende de `checks` y `deploy` que depende de `package`. Se dispara con push a cualquier
+rama y con `pull_request` (también de forks). Se eliminó `deploy.yml` y no hay
+`workflow_call`, `workflow_dispatch`, `pull_request_target` ni trigger de tags.
+Empaquetado y deploy exigen ambos push, `refs/heads/main` y repo `iksaku/cookie-jar`;
+un merge de PR cuenta como push a main, mientras otras ramas/forks solo ejecutan CI.
+
+Validación local en el orb Debian 13 amd64:
+
+- Workflow final aprobado por `actionlint` **1.7.12**, sintaxis Bash y Python válidas,
+  `git diff --check` correcto. La transferencia real del workflow se ejecutó con
+  Tailscale sustituido localmente: destino `root@IP`, comando sin sudo, JSON y
+  SHA256 correctos; destino inválido rechazado antes de conectar.
+- Antes de esta simplificación pasaron las suites existentes: 4 HTTP Rust, 3 Vue,
+  Clippy y formato. La compilación release con Node **24.23.0** produjo un ELF x86-64
+  sin bibliotecas ausentes. El tar arrancó localmente con datos desechables y pasó
+  migraciones SQLite, integridad, `/up`, login y hashes HTTP de JS/CSS. No son
+  comprobaciones sobre la base real ni sobre la conexión root de la VM.
+- El reempaquetado de payload idéntico conservó el SHA256, pero recompilar varió el
+  binario; no se determinó su origen y no se afirma reproducibilidad bit a bit.
+- Se contrastaron por API los IDs/claims OIDC del repo, SHAs de actions y manifest
+  amd64 de Rust **1.100.1**. El cliente Tailscale **1.104.4** pasó checksum y se usó
+  solo para `version`/`ssh --help`, sin unir nodos. No se ejecutó el contenedor Docker
+  ni un job GitHub real.
+
+Pendientes: autorización y configuración del entorno/OIDC/tailnet, instalar el helper,
+validar SSH root y health HTTPS desde la VM y limpieza del nodo efímero en un run
+autorizado. No hay evidencia nueva de producción ni restauración de Snapshooter.
+Los requisitos y límites de rollback están en AUTO_DEPLOY.md; nada está activado.

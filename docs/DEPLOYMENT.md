@@ -4,6 +4,12 @@ Destino confirmado: **Debian 13 Trixie, x86_64/amd64**. URL pública: **https://
 
 El acceso de administración está verificado mediante Tailscale SSH como `root` a `100.90.216.32`. Reemplaza `<RELEASE>` y rutas de transferencia por los de cada entrega. Los comandos con `sudo` requieren permisos de administración; en una sesión root puede omitirse `sudo`. No copies literalmente los placeholders. Consulta VERIFICATION.md para distinguir las comprobaciones del orb de las realizadas en la VM.
 
+El [auto-deploy preparado para GitHub Actions](AUTO_DEPLOY.md) usa una identidad OIDC
+de GitHub independiente y Tailscale SSH directamente como `root`, sin cuenta adicional
+ni sudoers. Cada push a `main` despliega automáticamente después de CI; no requiere
+interruptor ni aprobación por ejecución. Preparar la configuración antes de incorporar
+el workflow. No sustituye los procedimientos de recuperación de esta guía.
+
 ## 1. Qué compilar y qué subir
 
 El binario **no contiene** JS/CSS, manifest Vite, vista HTML, `.env`, SQLite ni fotos. Las migraciones Rust **sí están compiladas**. No se necesita Rust, Node, npm, PHP o Laravel CLI en la VM para ejecutar el paquete. Tampoco se utiliza SSR, así que no hay proceso Node ni `bootstrap/ssr`.

@@ -18,5 +18,8 @@ cp docs/*.md "$bundle/docs/"
 cp AGENTS.md "$bundle/"
 cp .env.example "$bundle/"
 # Never package .env, database, uploaded photos, node_modules or source trees.
-tar -C "$bundle" -czf target/cookie-jar-linux-amd64.tar.gz .
+# Normalize archive metadata; identical payloads produce identical archives.
+epoch=${SOURCE_DATE_EPOCH:-$(git show -s --format=%ct HEAD)}
+tar -C "$bundle" --sort=name --mtime="@$epoch" --owner=0 --group=0 \
+    --numeric-owner -cf - . | gzip -n > target/cookie-jar-linux-amd64.tar.gz
 sha256sum target/cookie-jar-linux-amd64.tar.gz

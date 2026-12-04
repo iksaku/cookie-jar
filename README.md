@@ -40,10 +40,15 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 Los tests Rust usan SQLite en memoria con migraciones y almacenamiento fake, sin requerir `.env`; las pruebas Python solo usan directorios temporales. La prueba de limpieza manual requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
 
-GitHub Actions ejecuta estas comprobaciones en cada pull request y push a `main`, además
+GitHub Actions ejecuta estas comprobaciones en cada push a cualquier rama y en PR
+(incluidos los de forks), además
 de `cargo fmt --all -- --check` y `cargo build --locked`. CI usa Ubuntu 24.04, el Rust
 fijado en `rust-toolchain.toml` y Node 24 LTS, con dependencias de los lockfiles. No necesita
-secretos ni acceso a la VM y no despliega ni genera un paquete de distribución Debian 13.
+secretos ni acceso a la VM. Todo está en `.github/workflows/ci.yml`: en cada push a
+`main`, solo si pasa el job `checks`, compila/empaqueta en Debian 13 amd64 y despliega automáticamente,
+sin variable de activación ni aprobación por ejecución. PR, forks y otras ramas
+nunca empaquetan ni despliegan. Antes de incorporar el
+workflow, configurar [GitHub OIDC, Tailscale y la VM](docs/AUTO_DEPLOY.md).
 
 ## Actualizaciones de Laravel Rust
 
