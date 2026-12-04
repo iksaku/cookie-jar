@@ -145,7 +145,7 @@ jobs:
           sha256sum: 624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9
           use-cache: 'false'
           hostname: cj-gh-${{ github.run_id }}-${{ github.run_attempt }}
-          args: --accept-dns=false --accept-routes=false
+          args: --accept-dns=false
       - name: Stream verified package over Tailscale SSH
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -153,6 +153,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The action adds --accept-routes at login; override it afterward.
+          sudo tailscale set --accept-routes=false
           # The destination must be an explicit Tailscale IPv4, never a shell option.
           [[ $DEPLOY_HOST =~ ^100\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]
           (( 10#${BASH_REMATCH[1]} >= 64 && 10#${BASH_REMATCH[1]} <= 127 \
