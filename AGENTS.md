@@ -8,6 +8,7 @@
 
 - `src/lib.rs`: configuración de `Application`, migraciones, autenticación, routing y middleware.
 - `src/http/mod.rs`: rutas y `HandleInertiaRequests`; `src/http/auth.rs` y `src/http/photos.rs`: handlers por recurso.
+- `src/ssr.rs` y `resources/js/ssr.js`: gateway V8 y renderer Vue embebido en el ejecutable, sin servidor Node.
 - `src/models/`: modelos y factories.
 - `src/config.rs`: configuración de la aplicación.
 - `src/console.rs`: comandos de consola.
@@ -15,7 +16,7 @@
 - `database/migrations/`: migraciones Rust compiladas en el binario; `database/legacy-php/` es solo referencia histórica.
 - `resources/js/app.js`, `resources/js/pages/*.vue` y `resources/js/components/`: frontend Inertia/Vue en JavaScript, no React/TypeScript.
 - `resources/css/app.css` y `resources/views/app.html`: Tailwind y vista raíz.
-- `tests/flows.rs`, `tests/frontend/` y `tests/test_*.py`: pruebas HTTP, Vue y herramientas operativas.
+- `tests/flows.rs`, `tests/ssr.rs`, `tests/frontend/` y `tests/test_*.py`: pruebas HTTP, SSR/hidratación, Vue y herramientas operativas.
 
 ## Comandos
 
@@ -26,9 +27,9 @@
 - Compilar ejecutable: `cargo build --locked`.
 - Instalar dependencias frontend: `npm ci`.
 - Pruebas Vue: `LARAVEL_BYPASS_ENV_CHECK=1 npm test` (el bypass es solo para Vitest, que no abre un servidor HMR).
-- Compilar assets: `npm run build`.
+- Compilar assets y renderer SSR: `npm run build`, antes de compilar/probar Rust o ejecutar las pruebas Vue. Recompila Rust después de cambiar el renderer: el bundle queda embebido, no se lee en runtime.
 - Pruebas operativas aisladas: `python3 -m unittest discover -s tests -p 'test_*.py' -v`.
-- El toolchain está fijado en `rust-toolchain.toml`; CI usa Node 24. No existen los scripts `types:check`, `check`, `check:fix` ni `build:ssr` del starter React.
+- El toolchain está fijado en `rust-toolchain.toml`; CI usa Node 24. No existen los scripts `types:check`, `check` ni `check:fix` del starter React.
 
 ## Convenciones
 
@@ -38,7 +39,7 @@
 - Mantén handlers pequeños y orientados a recursos con `index`, `show`, `create`, `store`, `edit`, `update`, `destroy`. Para operaciones distintas, usa un subrecurso enfocado en vez de verbos personalizados dentro del mismo recurso.
 - Usa nombres de dominio, funciones cohesivas y control de flujo directo. Comenta solo el motivo no evidente, no lo que ya explica el código.
 - Prueba comportamiento observable mediante HTTP y fakes de subsistemas. Prueba directamente la lógica de jobs, listeners o tareas si se añaden; no pruebes internals del framework ni el scheduler en sí.
-- El frontend usa `@inertiajs/vue3`, Vue SFC y Vite, sin SSR ni Vite Plus. Conserva las APIs y patrones Vue existentes; el skill React `inertia-frontend` del starter no se importa.
+- El frontend usa `@inertiajs/vue3`, Vue SFC y Vite, con SSR en V8 embebido y sin Vite Plus. Para HMR desactiva SSR con `INERTIA_SSR=false` y reinicia Rust. Conserva las APIs y patrones Vue existentes; el skill React `inertia-frontend` del starter no se importa.
 
 ## Skills
 

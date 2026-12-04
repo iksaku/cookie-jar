@@ -20,11 +20,15 @@ pub fn routes(route: &mut Router) {
     route.fallback(async || laravel::abort(404));
 }
 
-pub struct HandleInertiaRequests;
+pub struct HandleInertiaRequests {
+    pub ssr: bool,
+}
 
 impl inertia::Middleware for HandleInertiaRequests {
     fn configure(&self, config: inertia::Config) -> inertia::Config {
-        config.encrypt_history(true)
+        config
+            .encrypt_history(true)
+            .ssr(crate::ssr::EmbeddedGateway { enabled: self.ssr })
     }
 
     fn error_page(&self) -> Option<&str> {

@@ -18,7 +18,7 @@ pub fn configure() -> ApplicationBuilder {
             ("DB_CONNECTION", "sqlite"),
             ("DATABASE_URL", "sqlite::memory:"),
             ("FEATURE_STORE", "memory"),
-            ("INERTIA_SSR", "false"),
+            ("INERTIA_SSR", "true"),
             ("MAIL_MAILER", "log"),
             ("OTEL_SDK_DISABLED", "true"),
             ("QUEUE_CONNECTION", "sync"),

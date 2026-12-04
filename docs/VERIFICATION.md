@@ -247,3 +247,80 @@ distintas y rechazó destinos fuera de Tailscale y URLs no admitidas.
 No se probaron nuevas unidades systemd ni deploy en la VM real. El CI de push/PR
 de la versión Python publicada pasó; esta validación Bash es local y no implica un
 despliegue ni cambios de configuración de producción.
+
+## SSR V8 integrado · 4 de diciembre de 2026
+
+La fuente 0.2.0 incorpora ahora SSR Vue/Inertia en V8 158.0.0 dentro del ejecutable
+Rust. Esta sección actualiza el contrato de compilación/runtime; las secciones sobre
+la VM siguen siendo históricas. **No se accedió a producción, no se desplegó esta
+versión y no se comprobó una restauración real de Snapshooter.**
+
+`npm run build` genera navegador y renderer SSR antes de compilar Rust. El renderer
+queda embebido; el paquete no necesita `bootstrap/ssr`, Node, fuentes ni `node_modules`
+en runtime. CI compila ambos bundles antes de las pruebas. Se eliminaron
+`examples/v8-ssr/`, sus lockfiles/fixtures/endpoint de fallos y el servicio del POC.
+El gateway usa el contrato publicado de Inertia 0.1.1, sin parches del framework.
+
+Suite completa ejecutada en el orb Debian 13 amd64, Rust 1.100.1 y Node 26.13.1
+(CI conserva Node 24; no se ejecutó un job remoto):
+
+- `npm run build`: aprobado; manifest/assets de navegador y renderer IIFE con todas
+  sus dependencias. Los polyfills de URL/Blob/File/FormData solo entran en SSR.
+- `cargo fmt --all -- --check`, `cargo clippy --locked --all-targets -- -D warnings`
+  y `cargo build --locked`: aprobados.
+- `cargo test --locked`: **8 pruebas HTTP aprobadas**. Las cuatro anteriores ejecutan
+  ahora SSR; las nuevas cubren Login/Error completos, JSON Inertia con versión de
+  assets, escape de `</script>`, props de dos usuarios en peticiones concurrentes,
+  desactivación de SSR, fallo del renderer y recuperación de la siguiente página.
+  El flujo de fotos comprueba también el HTML renderizado y su orden.
+- `LARAVEL_BYPASS_ENV_CHECK=1 npm test`: **8 pruebas Vue aprobadas**: las tres de
+  subidas existentes y cinco de hidratación/montaje (Login, Dashboard vacío/con foto,
+  Error y Login CSR). Se comparan identidades de nodos, no solo HTML equivalente.
+  Como control negativo se forzó temporalmente `createApp` siempre: fallaron las
+  cuatro pruebas SSR y pasó únicamente CSR; después se restauró la hidratación.
+- `python3 -m unittest discover -s tests -p 'test_*.py' -v`: **4 pruebas aprobadas**.
+- `git diff --check`: aprobado. `npm ci` conserva las cinco vulnerabilidades
+  moderadas de desarrollo ya documentadas; no se aplicaron overrides.
+
+Se inyectaron además bundles temporales, no incluidos en la fuente ni el paquete:
+un bucle infinito activó CSR y la siguiente página recuperó SSR (**2,23 s** para todo
+el caso HTTP); una promesa pendiente (**0,20 s**) y `require("node:fs")` (**0,22 s**)
+también devolvieron CSR y recuperaron SSR. Se restauró el bundle original antes de
+repetir la suite completa. No hay rutas de fallo ni datos del POC en la app.
+
+Chromium real comprobó el HTML con scripts bloqueados y después cargó el bundle
+real: Login, Dashboard vacío/con foto y Error conservaron exactamente los nodos
+originales al hidratar. Se ejercitaron login, subida a SQLite/disco, imagen privada
+decodificada, recarga, logout, rechazo del dashboard sin sesión y navegación del
+`Link` del error sin recargar el documento. No aparecieron errores JavaScript ni
+warnings de hidratación. Las capturas y la grabación con puntero real están adjuntas
+al thread. Esto es Chromium, no Safari ni un teléfono real.
+
+Un proceso de control del mismo paquete con `INERTIA_SSR=false` devolvió el root
+vacío esperado; Chromium montó el login, envió credenciales inválidas, mostró el
+error devuelto por Rust y vació la contraseña. No hubo errores JavaScript. Ese
+proceso de control se detuvo después de la prueba.
+
+`bash scripts/package.sh` generó un ELF Linux amd64 de aproximadamente **106 MiB** y
+un tar de **33 MiB**. `ldd` sigue mostrando solo libgcc_s, libm, libc y el loader GNU;
+V8 y el renderer están enlazados/embebidos. Se extrajo el tar y se ejecutó sin fuentes,
+sin bundle SSR externo y con SQLite/cuenta/archivos independientes, en modo producción
+detrás del proxy HTTPS del portal del orb (confiando solo en loopback). El smoke HTTP
+aprobó assets, SSR, CSRF/login, dos subidas concurrentes, hashes exactos de descargas
+privadas, rechazo anónimo, JSON Inertia y ocho peticiones SSR concurrentes. No es una
+prueba de la unidad systemd ni del dominio/VM de producción.
+
+Una ejecución Vue durante la compilación release excedió el límite inicial de cinco
+segundos y contaminó el caso siguiente con su montaje pendiente. Las pruebas de
+hidratación tienen ahora un límite explícito de quince segundos, sin relajar las
+aserciones; la suite completa posterior pasó. La compactación inicial del video agotó
+la memoria del orb al competir con release; se cerró Chromium y se codificó el video
+con un solo hilo, conservando la grabación original. Ninguno de esos intentos fallidos
+se presenta como una validación aprobada.
+
+Límites: un hilo SSR, cola de ocho, isolate nuevo por render y espera de dos segundos;
+la saturación o los errores vuelven a CSR. No hay APIs Node ni event loop de I/O.
+V8 ejecuta solo código compilado de confianza y comparte proceso con Rust: no hay
+cuota de heap, recuperación frente a OOM/fallo nativo ni aislamiento de proceso.
+SSR no sustituye JavaScript para formularios/subidas ni modifica el conjunto de datos
+que hay que respaldar. `INERTIA_SSR=false` permite volver a CSR tras reiniciar.

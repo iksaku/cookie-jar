@@ -45,14 +45,14 @@ jobs:
       - name: Install locked frontend dependencies
         run: npm ci
 
-      - name: Test Vue upload flows
+      - name: Build browser assets and embedded SSR bundle
+        run: npm run build
+
+      - name: Test Vue uploads and hydration
         env:
           # Vitest uses Vite's serve mode, but does not run an HMR server.
           LARAVEL_BYPASS_ENV_CHECK: '1'
         run: npm test
-
-      - name: Build frontend assets
-        run: npm run build
 
       - name: Test isolated operational tools
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v

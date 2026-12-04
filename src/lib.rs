@@ -2,6 +2,7 @@ pub mod config;
 mod console;
 pub mod http;
 pub mod models;
+mod ssr;
 pub mod testing;
 
 use laravel::foundation::ApplicationBuilder;
@@ -23,7 +24,9 @@ pub fn configure() -> ApplicationBuilder {
                 middleware.trust_proxies(proxies.split(',').map(str::trim));
             }
             middleware.web(|web| {
-                web.append(inertia::middleware(http::HandleInertiaRequests));
+                web.append(inertia::middleware(http::HandleInertiaRequests {
+                    ssr: config.inertia.ssr,
+                }));
             });
         })
 }

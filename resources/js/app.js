@@ -1,13 +1,15 @@
-import { createApp, h } from "vue";
+import { createApp, createSSRApp, h } from "vue";
 import { createInertiaApp } from "@inertiajs/vue3";
+import options from "./inertia.js";
 import "../css/app.css";
 
-const pages = import.meta.glob("./pages/*.vue", { eager: true });
 createInertiaApp({
-    title: (title) => `${title} · Cookie Jar`,
-    resolve: (name) => pages[`./pages/${name}.vue`],
+    ...options,
     setup({ el, App, props, plugin }) {
-        createApp({ render: () => h(App, props) })
+        const create = el.hasAttribute("data-server-rendered")
+            ? createSSRApp
+            : createApp;
+        create({ render: () => h(App, props) })
             .use(plugin)
             .mount(el);
     },

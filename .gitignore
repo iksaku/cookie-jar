@@ -1,6 +1,7 @@
 /node_modules
 /target
 /public/build
+/bootstrap/ssr
 /.cargo/config.local.toml
 /.env.testing
 /.amp/in

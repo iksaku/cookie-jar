@@ -22,6 +22,29 @@ cargo run
 
 `demo:user` crea `yo@jorgeglz.io`; si existe, no cambia su contraseña. La contraseña acordada se conserva en 1Password, nunca en este repositorio. Abre el puerto 8000 **solo en tu máquina de desarrollo**. Para HMR ejecuta `npm run dev` en otra terminal; no uses el archivo `public/hot` en producción.
 
+### SSR embebido
+
+`INERTIA_SSR=true` renderiza Login, Dashboard y Error en **V8 dentro del proceso Rust**.
+El navegador hidrata esos nodos; las visitas Inertia siguen recibiendo JSON y las
+subidas/descargas no pasan por V8. No hay servidor Node ni un puerto SSR.
+`npm run build` genera los assets del navegador y `bootstrap/ssr/renderer.js`;
+**ejecútalo antes de compilar o probar Rust**. `include_str!` incorpora el renderer en el
+binario y Cargo lo recompila al cambiar el bundle. No se distribuye ese JS por separado.
+Node/npm solo se necesitan al compilar; el primer build de V8 descarga su biblioteca
+estática precompilada desde GitHub (requiere red y más caché/tiempo de compilación).
+
+Después de cambiar Vue/JS, recompila ambos bundles y Rust para mantenerlos sincronizados.
+Para HMR usa `INERTIA_SSR=false` y reinicia Rust: el renderer embebido no se actualiza
+desde Vite. El mismo ajuste desactiva SSR sin recompilar para volver a CSR.
+
+Un único hilo renderiza con un isolate nuevo por página para no compartir props privadas.
+La cola admite ocho trabajos y la espera máxima es de dos segundos; error, saturación o
+timeout devuelven el documento CSR. V8 no proporciona Node, `fetch`, timers ni un event
+loop de I/O; los datos deben llegar en los props desde Rust. Solo se ejecuta el bundle
+de confianza compilado con la app. No hay aislamiento de proceso ni recuperación ante
+un fallo nativo/OOM de V8; no es un sandbox para código de usuarios ni un servicio SSR
+general. Se conserva la prioridad del título gestionado por Laravel sobre `<Head>` Vue.
+
 Después de iniciar sesión se abre `/dashboard`: selector múltiple «Subir galletas», drag-and-drop y galería masonry. Formatos JPG, PNG, GIF y WebP, hasta 10 MiB por archivo. Cada foto tiene una instancia independiente de **Inertia `useHttp`** y su propia petición: círculo con progreso real de transporte 0–100 %, estado «Guardando» al terminar el envío y foto persistida solo tras confirmar archivo + registro. Sin WebSockets, polling ni visitas de router que cancelen otra subida.
 
 Los lotes nuevos aparecen antes que los anteriores. Durante la sesión, las tarjetas conservan identidad y orden de selección aunque terminen fuera de orden; éxito/error se resuelven por archivo, los errores se pueden quitar y los resultados no se duplican al actualizar props. Se conservan las dimensiones del preview al sustituirlo. **Tras recargar**, el servidor ordena por fecha e ID de guardado descendentes; el orden de selección no se persiste en el esquema. Esto prioriza estabilidad durante la subida sin añadir columnas de orden.
@@ -31,10 +54,10 @@ El servidor valida contenido y genera nombres aleatorios. SQLite guarda los regi
 ## Verificación
 
 ```sh
+npm run build
 cargo test --locked
 cargo clippy --all-targets -- -D warnings
-npm test
-npm run build
+LARAVEL_BYPASS_ENV_CHECK=1 npm test
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 

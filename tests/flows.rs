@@ -94,6 +94,13 @@ async fn upload_list_and_download_are_owned_and_newest_first(
     app.get("/dashboard")
         .acting_as(&user)
         .await
+        .assert_see_html("data-server-rendered")
+        .assert_see_in_order(&[
+            &format!("data-photo-id=\"{second_id}\""),
+            &format!("data-photo-id=\"{id}\""),
+        ])
+        .assert_dont_see("other.png")
+        .assert_dont_see("legacy.png")
         .assert_inertia()
         .component("Dashboard")
         .has_count("photos", 2)

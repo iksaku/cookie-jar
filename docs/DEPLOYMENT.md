@@ -12,14 +12,19 @@ el workflow. No sustituye los procedimientos de recuperación de esta guía.
 
 ## 1. Qué compilar y qué subir
 
-El binario **no contiene** JS/CSS, manifest Vite, vista HTML, `.env`, SQLite ni fotos. Las migraciones Rust **sí están compiladas**. No se necesita Rust, Node, npm, PHP o Laravel CLI en la VM para ejecutar el paquete. Tampoco se utiliza SSR, así que no hay proceso Node ni `bootstrap/ssr`.
+El binario **contiene** las migraciones Rust y el renderer Vue SSR ejecutado en V8 embebido.
+**No contiene** los JS/CSS del navegador, manifest Vite, vista HTML, `.env`, SQLite ni fotos.
+No se necesita Rust, Node, npm, PHP o Laravel CLI en la VM para ejecutar el paquete.
+No hay proceso Node, puerto SSR ni bundle SSR externo en la VM. Este cambio de fuente
+no actualiza la release ya desplegada; las evidencias históricas siguen en VERIFICATION.md.
 
 Compila en Debian 13 amd64, en la propia VM o en una máquina/CI equivalente. En una máquina de compilación Debian instala `build-essential pkg-config ca-certificates curl git`, Rust 1.99+ vía rustup y Node LTS 24 (o 22.18+/26) desde su distribución oficial; verifica `rustc --version`, `cargo --version`, `node --version` y `npm --version`. No compiles para macOS, Windows ni ARM. Usa el target por defecto `x86_64-unknown-linux-gnu`; no actives `target-cpu=native`, pues podría requerir instrucciones de otra CPU.
 
 ```sh
 npm ci
+npm run build
 cargo test --locked
-npm test
+LARAVEL_BYPASS_ENV_CHECK=1 npm test
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 bash scripts/package.sh
 file target/release/cookie-jar
@@ -28,6 +33,15 @@ sha256sum target/cookie-jar-linux-amd64.tar.gz
 ```
 
 El script ejecuta `npm ci`, `npm run build` y `cargo build --release --locked`. Entrega `target/cookie-jar-linux-amd64.tar.gz`. Incluye `cookie-jar`, `public/build/manifest.json`, JS/CSS de `public/build/assets/`, icono/robots, `resources/views/app.html`, unidades systemd y firewall, `bin/cookie-jar-clean-slate`, `.env.example`, estas guías y `AGENTS.md` en la raíz para que ohmypi encuentre las instrucciones de operación. No subas `target/debug`, `node_modules`, el `.env` de desarrollo ni la SQLite de desarrollo.
+
+El build frontend también genera `bootstrap/ssr/renderer.js`, que Cargo incorpora al
+ejecutable; no lo añadas al tar. Compila frontend **antes** de Rust y publica binario y
+assets del mismo build. El crate `v8` descarga una biblioteca estática precompilada
+durante su primer build: permite acceso a GitHub desde la máquina de compilación y
+conserva la caché. No necesita esa descarga en la VM. La primera petición SSR inicializa
+V8; cada render usa un isolate nuevo en un hilo dedicado. Error, cola llena o espera de
+dos segundos activan CSR. Un fallo nativo/OOM afecta al proceso Rust; systemd conserva
+su política de reinicio, sin prometer aislamiento frente a fallos del motor.
 
 **Compatibilidad:** GNU/Linux amd64 y glibc compatible. La compilación de referencia se hace en Debian 13; no asumas que funciona en Debian 12/Alpine. SQLite está enlazada por la dependencia Rust (`libsqlite3-sys`, compilación bundled); la utilidad `sqlite3` sigue siendo conveniente para administración/backups. Consulta la sección de verificación al final para el `ldd` realmente observado. Si recompilas, repite `ldd`: instala las bibliotecas que reporte, no supongas que sigue siendo idéntico.
 
@@ -142,11 +156,18 @@ SESSION_SECURE_COOKIE=true
 SESSION_SAME_SITE=lax
 SESSION_LIFETIME=120
 CACHE_STORE=memory
-INERTIA_SSR=false
+INERTIA_SSR=true
 OTEL_SDK_DISABLED=true
 ```
 
 `APP_BASE_PATH=/srv/cookie-jar/current` lo establece systemd. El directorio `storage` dentro de esa base es un symlink al persistente; por eso el disco `local` del framework resuelve a `/srv/cookie-jar/shared/storage/app/private`. No pongas secretos en argumentos CLI, unidades versionadas o el chat. No mantengas `DEMO_PASSWORD` en el `.env` después de crear la cuenta. No uses un `EnvironmentFile` alternativo con valores diferentes de los de este `.env`.
+
+Al actualizar una instalación existente, habilita `INERTIA_SSR=true` en su configuración
+solo junto al nuevo binario validado; copiar `.env.example` no cambia el `.env` existente.
+`INERTIA_SSR=false` y un reinicio vuelven a CSR sin cambiar datos ni recompilar.
+No se añaden migraciones, procesos ni permisos de escritura para SSR. Las interacciones,
+el login y las subidas siguen necesitando JavaScript del navegador; SSR no es una versión
+sin JavaScript ni cambia lo que Snapshooter debe respaldar.
 
 **Directorio de trabajo:** Laravel Rust 0.1.4 lee `.env` desde el cwd, no desde `APP_BASE_PATH`. Ejecuta los comandos desde la release correspondiente. `APP_BASE_PATH` resuelve assets/storage pero no sustituye ese `cd`; ejecutarlos como `www-data` heredando `/root` falla por permisos. systemd ya fija `WorkingDirectory` correctamente.
 
