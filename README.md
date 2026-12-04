@@ -1,6 +1,6 @@
 # Cookie Jar · Laravel Rust
 
-Demo privado para una presentación de recuperación con Snapshooter. Laravel Rust **0.1.4 beta**, Inertia 3, Vue 3 y Tailwind CSS 4; SQLite y fotos privadas en disco local. Sin PHP, Jetstream, registro público, PostgreSQL, S3, Redis ni workers adicionales.
+Demo privado para una presentación de recuperación con Snapshooter. Laravel Rust **0.2.0 beta**, Inertia 3, Vue 3 y Tailwind CSS 4; SQLite y fotos privadas en disco local. Sin PHP, Jetstream, registro público, PostgreSQL, S3, Redis ni workers adicionales.
 
 ## Desarrollo
 
@@ -44,6 +44,25 @@ GitHub Actions ejecuta estas comprobaciones en cada pull request y push a `main`
 de `cargo fmt --all -- --check` y `cargo build --locked`. CI usa Ubuntu 24.04, el Rust
 fijado en `rust-toolchain.toml` y Node 24 LTS, con dependencias de los lockfiles. No necesita
 secretos ni acceso a la VM y no despliega ni genera un paquete de distribución Debian 13.
+
+## Actualizaciones de Laravel Rust
+
+La referencia oficial para futuras actualizaciones es el skill
+[upgrading-laravel-rust](https://github.com/laravel/rust/blob/0.x/.agents/skills/upgrading-laravel-rust/SKILL.md)
+del starter de Laravel ([revisión consultada](https://github.com/laravel/rust/blob/46f28287150d7de2e8f39238d78473f697d6ed86/.agents/skills/upgrading-laravel-rust/SKILL.md)).
+Está incluido en [`.agents/skills/upgrading-laravel-rust/SKILL.md`](.agents/skills/upgrading-laravel-rust/SKILL.md),
+sin modificaciones, junto a los otros seis skills de backend/framework de esa revisión.
+Se conserva la estructura upstream: el script compartido `docs-path.sh` está en
+`.agents/skills/writing-laravel-rust-apps/scripts/`, no dentro del skill de actualización.
+El [AGENTS.md upstream](https://github.com/laravel/rust/blob/46f28287150d7de2e8f39238d78473f697d6ed86/AGENTS.md)
+se incorporó adaptando rutas y comandos a Cookie Jar y conservando las instrucciones de
+operación. No se importa `inertia-frontend`: corresponde a React/TypeScript/Vite Plus,
+mientras esta aplicación usa Vue/JavaScript/Vite; `AGENTS.md` documenta esa diferencia.
+La guía de cambios de cada versión está incluida en el crate resuelto,
+en `laravel-rust-<versión>/docs/upgrade.md` dentro del registro de Cargo
+([guía de 0.2.0](https://github.com/laravel/rust-framework/blob/v0.2.0/docs/upgrade.md)),
+no solo en el `UPGRADE.md` de su raíz. Las comprobaciones de CI de este proyecto siguen
+siendo la referencia para validar Cookie Jar; actualizar código no despliega la VM.
 
 ## Distribución y operación
 

@@ -117,3 +117,67 @@ orbs cuando se incorpora a la rama base del proyecto; después falta iniciar un 
 comprobar los logs del ciclo administrado por Amp. No se cambió la configuración compartida
 del proyecto ni se eliminó ningún snapshot. Nada de esto acredita una restauración de
 Snapshooter ni cambia el demo desplegado.
+
+## Actualización a Laravel Rust 0.2.0 · 4 de diciembre de 2026 (UTC)
+
+La comprobación partió de `main`, sincronizada con `origin/main` en
+`0245d61b2f9b2a918fd2aed939028b87b827c193`: `Cargo.toml` fijaba `=0.1.4` y
+`Cargo.lock` resolvía **0.1.4** desde crates.io. La
+[API oficial de crates.io](https://crates.io/api/v1/crates/laravel-rust) publicaba
+**0.2.0**, sin retirar, desde `2026-12-04T00:20:35Z`; también existían 0.1.5 y 0.1.6.
+El [tag oficial v0.2.0](https://github.com/laravel/rust-framework/tree/v0.2.0)
+coincide con la revisión declarada en el crate publicado. GitHub no tenía entradas
+de Releases; se contrastaron el registro y los tags, no un anuncio de terceros.
+
+Se actualizó el pin a `=0.2.0`, conservando `database-sqlite` y los features por defecto.
+El lockfile solo cambia los 22 crates `laravel-rust*` de 0.1.4 a 0.2.0 y `multer`
+de 3.1.0 a **4.0.0-rc.1**, versión exacta exigida por `laravel-rust-http` 0.2.0.
+Rust mínimo sigue siendo 1.99; no se cambió el toolchain fijado en 1.100.1.
+
+Se leyó completa la [guía incluida en `docs/upgrade.md` de 0.2.0](https://github.com/laravel/rust-framework/blob/v0.2.0/docs/upgrade.md),
+que sí contiene las migraciones; el `UPGRADE.md` de la raíz solo tiene la introducción.
+El único cambio de API aplicable fue trasladar `migrations!` al ámbito de módulo en
+`src/lib.rs` y registrar `migrations()`. No se alteraron los archivos ni el esquema de
+migraciones. Los cambios de lecturas sticky/réplicas, escala de Decimal e índice de
+colas PostgreSQL no aplican a esta app. Los nuevos límites de claves JSON y errores
+de validación no requieren configuración adicional para sus formularios actuales;
+los flujos HTTP existentes siguen pasando.
+
+Comprobaciones locales del workflow `.github/workflows/ci.yml`, en orb Debian 13 amd64
+con Rust 1.100.1 y Cargo limitado a dos trabajos:
+
+- `cargo fmt --all -- --check`: aprobado.
+- `npm ci`: aprobado; `package-lock.json` sin cambios. Informa las mismas cinco
+  vulnerabilidades moderadas ya documentadas en dependencias de desarrollo.
+- `LARAVEL_BYPASS_ENV_CHECK=1 npm test`: **3 pruebas Vue aprobadas**.
+- `npm run build`: aprobado, manifest y assets generados.
+- `python3 -m unittest discover -s tests -p 'test_*.py' -v`: **4 pruebas aprobadas**.
+- `cargo clippy --locked --all-targets -j 2 -- -D warnings`: aprobado, sin warnings.
+- `CARGO_BUILD_JOBS=2 cargo test --locked`: **4 pruebas HTTP aprobadas**, incluidos
+  autenticación, propiedad/descarga privada, subidas válidas e inválidas y esquema histórico.
+- `CARGO_BUILD_JOBS=2 cargo build --locked`: aprobado.
+- Adicionalmente, `cargo run --locked -- route:list`: aprobado; aparecen login,
+  dashboard, subida/descarga privada y logout.
+- `git diff --check`: aprobado.
+
+Frontend se comprobó primero con Node 26.13.1 y después con **Node 24.23.0**, como la
+serie configurada en CI; ambos pasaron. Esto ejecuta los comandos localmente, no un job
+de GitHub Actions ni una réplica de Ubuntu 24.04. No se regeneró el paquete release,
+no se accedió a la VM ni se desplegó 0.2.0. Las pruebas de producción y restauración
+de secciones anteriores siguen siendo históricas y no acreditan esta actualización.
+
+El README conserva enlaces al skill oficial `upgrading-laravel-rust` del starter
+`laravel/rust`, tanto a la rama `0.x` como a la revisión consultada, para futuras
+actualizaciones. A petición del usuario se descargaron los siete skills oficiales de
+backend/framework y se incorporó el `AGENTS.md` de la última revisión de `0.x`
+consultada (enlazada en el README), adaptando rutas y comandos a Vue/Cookie Jar y
+conservando las instrucciones operativas existentes. El skill React/TypeScript/Vite
+Plus `inertia-frontend` no corresponde a esta aplicación y no se importó.
+
+Se conserva la estructura upstream: `docs-path.sh` permanece en
+`.agents/skills/writing-laravel-rust-apps/scripts/`. Se deshizo la reubicación local
+inicial del helper y `upgrading-laravel-rust` vuelve a coincidir íntegramente con
+upstream. Los siete `SKILL.md` y el helper coinciden byte por byte con la revisión
+oficial consultada. Se verificaron los enlaces locales de `AGENTS.md`, la sintaxis y
+ejecución del helper (localiza `docs/upgrade.md` del crate 0.2.0 resuelto) y la carga
+de los siete skills. No se creó una programación mensual desde este thread.
