@@ -103,6 +103,7 @@ jobs:
           node-version: '24.23.0'
       - name: Build and package the release
         run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           bash scripts/package.sh
           ldd target/release/cookie-jar
           ! ldd target/release/cookie-jar | grep 'not found'
