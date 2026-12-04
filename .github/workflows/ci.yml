@@ -148,28 +148,22 @@ jobs:
       - name: Stream verified package over Tailscale SSH
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
+          DEPLOY_HEALTH_URL: ${{ vars.DEPLOY_HEALTH_URL }}
         shell: bash
         run: |
           set -euo pipefail
           # The destination must be an explicit Tailscale IPv4, never a shell option.
-          python3 - <<'PY'
-          import ipaddress, os
-          address = ipaddress.ip_address(os.environ['DEPLOY_HOST'])
-          assert address in ipaddress.ip_network('100.64.0.0/10')
-          PY
+          [[ $DEPLOY_HOST =~ ^100\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]
+          (( 10#${BASH_REMATCH[1]} >= 64 && 10#${BASH_REMATCH[1]} <= 127 \
+              && 10#${BASH_REMATCH[2]} <= 255 && 10#${BASH_REMATCH[3]} <= 255 ))
+          [[ $DEPLOY_HEALTH_URL =~ ^http://([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]{1,5}$ ]]
+          package=package/cookie-jar-linux-amd64.tar.gz
+          digest=$(sha256sum "$package" | cut -d' ' -f1)
           {
-            python3 - <<'PY'
-          import hashlib, json, os
-          from pathlib import Path
-          package = Path('package/cookie-jar-linux-amd64.tar.gz')
-          print(json.dumps({
-              'sha': os.environ['GITHUB_SHA'],
-              'run': int(os.environ['GITHUB_RUN_NUMBER']),
-              'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']),
-              'digest': hashlib.file_digest(package.open('rb'), 'sha256').hexdigest(),
-          }))
-          PY
-            cat package/cookie-jar-linux-amd64.tar.gz
+            jq -cn --arg sha "$GITHUB_SHA" --arg digest "$digest" \
+              --arg health_url "$DEPLOY_HEALTH_URL" --argjson run "$GITHUB_RUN_NUMBER" \
+              --argjson attempt "$GITHUB_RUN_ATTEMPT" '{sha: $sha, run: $run, attempt: $attempt, digest: $digest, health_url: $health_url}'
+            cat "$package"
           } | timeout 32m tailscale ssh "root@$DEPLOY_HOST" \
                 '/usr/local/libexec/cookie-jar-deploy'
       # The action's post hook logs out even on failure. Abrupt runner loss falls

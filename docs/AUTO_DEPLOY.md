@@ -89,9 +89,15 @@ recibe además `id-token: write`. No necesita `contents: write`,
 | `production` variable | `TS_CLIENT_ID` | Client ID federado nuevo |
 | `production` variable | `TS_AUDIENCE` | Audience exacta generada por Tailscale |
 | `production` variable | `DEPLOY_HOST` | `100.90.216.32`, reconfirmar identidad de esa VM |
+| `production` variable | `DEPLOY_HEALTH_URL` | `http://10.0.2.167:8000`, dirección interna donde escucha la app, sin `/` final |
 
 No hay secrets nuevos que configurar. `APP_KEY`, contraseña y resto de configuración
 permanecen exclusivamente en `/etc/cookie-jar/app.env`/almacenamiento de producción.
+El destino SSH y el health interno se leen de estas variables en cada run. Al migrar
+de VM, actualizar ambas direcciones sin editar el helper ni el workflow; aprovisionar
+el nuevo host, migrar los datos y actualizar Caddy/DNS y tags también sigue siendo necesario.
+El health interno es distinto de la IP Tailscale porque la app escucha en la LAN,
+no en la interfaz Tailscale. Se exige una URL `http://IPv4:puerto` sin ruta.
 
 ## Política de tailnet a revisar, no a aplicar automáticamente
 
@@ -147,7 +153,7 @@ tailscale ssh root@100.90.216.32 'set -eu
 ' < deploy/cookie-jar-deploy
 ```
 
-El helper coordina releases, backup, migración y health; **no restringe al runner root**.
+El helper Bash coordina releases, backup, migración y health; **no restringe al runner root**.
 Recibe JSON y tar por stdin, valida SHA256/tamaño/rutas y rechaza enlaces/dispositivos.
 El tar instala runtime/documentación, no helper, unidades ni firewall. Conserva la
 utilidad administrativa de limpieza de la release previa para mantener su enlace.
@@ -157,8 +163,11 @@ Verificar que la SQLite activa es exactamente
 ese `storage`, que no hay symlinks ni otros escritores a esos datos, y que `current`
 es enlace a una release existente root-owned. No cambia identidad/permisos de
 `www-data`, APP_KEY, cuenta, contraseña ni fotos. No inicializa/seedea una nueva base.
-La VM necesita `python3`, `ca-certificates` y systemd, acceso HTTPS saliente
-a `api.github.com` y al dominio público; no necesita compiladores, Node ni token GitHub.
+La VM necesita Bash, `jq`, `sqlite3`, `curl`, GNU tar/coreutils, `flock` (util-linux),
+`ca-certificates` y systemd, con acceso HTTPS saliente a `api.github.com` y al dominio
+público. No necesita Python, compiladores, Node ni token GitHub para desplegar.
+Instalar las dependencias faltantes por el canal administrativo antes del primer run;
+la preparación manual de DEPLOYMENT.md incluye los paquetes necesarios.
 La consulta sin token a GitHub depende de su límite público: falla cerrado si no
 puede comprobar `main`. Si el repo deja de ser público, rediseñar esa comprobación;
 no introducir un PAT silenciosamente.
@@ -203,7 +212,7 @@ que llega **después** del último check no cancela la transacción ya iniciada;
 run la sigue. Una entrega antigua nunca reemplaza a otra de contador más reciente.
 
 Con la app detenida, copia `storage` a un conjunto privado nuevo en
-`backup-staging/gh-<run>-<attempt>-<sha>/storage`, usando la API de backup de SQLite
+`backup-staging/gh-<run>-<attempt>-<sha>/storage`, usando `sqlite3 .backup` (API de backup de SQLite)
 en vez de copiar la base activa/WAL. Valida `PRAGMA integrity_check` y solo entonces
 marca `READY`. Base y fotos corresponden a la misma pausa sin otros escritores.
 Es un punto de recuperación local, **no un backup externo ni prueba de Snapshooter**.
@@ -215,8 +224,8 @@ la release previa y el último conjunto válido. No tocar `shared` durante la li
 Las migraciones embebidas corren con cwd y `APP_BASE_PATH` de la release nueva,
 `www-data:www-data`, sandbox systemd, límite de cinco minutos y terminación del cgroup.
 No se ejecutan scripts de instalación del paquete. Se cambia `current` atómicamente
-y se arranca la unidad ya instalada. Se prueba servicio activo, `/up`, login y hashes
-de JS/CSS de la release, tanto por LAN con Host correcto como por HTTPS público.
+y se arranca la unidad ya instalada. Se prueba servicio activo, `/up`, login y contenido
+exacto de JS/CSS de la release, tanto en `DEPLOY_HEALTH_URL` con Host correcto como por HTTPS público.
 Hay doce intentos con cinco segundos entre fallos y timeout HTTP por petición;
 Cloudflare/Caddy deben permitir el User-Agent documentado, sin desactivar seguridad.
 Las pruebas autenticadas se ejecutan en CI con fixtures, no con la contraseña real.
@@ -254,7 +263,7 @@ Las pruebas autenticadas se ejecutan en CI con fixtures, no con la contraseña r
 - [ ] Confirmar backup externo recuperable, disco/retención, rutas y ausencia de otros escritores.
 - [ ] Autorizar separadamente cambios de VM, confianza/política Tailscale y settings GitHub.
 - [ ] Instalar el helper y confirmar acceso root solo a la VM prevista con la identidad CI.
-- [ ] Crear/proteger `production`, configurar confianza OIDC y las tres variables del entorno.
+- [ ] Crear/proteger `production`, configurar confianza OIDC y las cuatro variables del entorno.
 - [ ] Autorizar incorporar el código revisado a `main`: **ese push ya puede desplegar**
       si la configuración está lista y CI pasa; no existe un segundo interruptor.
 - [ ] Comprobar health, journald, fotos/cuenta y desaparición del nodo efímero del primer run.

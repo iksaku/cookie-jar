@@ -35,7 +35,7 @@ El script ejecuta `npm ci`, `npm run build` y `cargo build --release --locked`. 
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y ca-certificates libgcc-s1 libc6 sqlite3 python3 curl tar nftables
+sudo apt-get install -y ca-certificates libgcc-s1 libc6 sqlite3 jq curl tar nftables bash coreutils util-linux
 ```
 
 El agente de despliegue debe comprobar y preparar **usuario y grupo por nombre**, sin fijar UID/GID. Ejecuta este bloque idempotente antes de crear permisos. Si NSS falla, encuentra una cuenta privilegiada o un shell de login, informa del conflicto y no modifica la cuenta existente:

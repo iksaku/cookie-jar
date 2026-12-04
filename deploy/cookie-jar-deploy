@@ -1,277 +1,212 @@
-#!/usr/bin/python3 -I
-"""Root-owned, no-argument stdin receiver. Install only after operator approval."""
-from contextlib import closing
-import fcntl
-import hashlib
-import json
-import os
-from pathlib import Path, PurePosixPath
-import re
-import shutil
-import sqlite3
-import subprocess
-import sys
-import tarfile
-import tempfile
-import time
-import urllib.request
+#!/bin/bash -p
+# Root-owned receiver; the systemd child owns the transaction after upload.
+set -Eeuo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8
+umask 077
 
-ROOT = Path('/srv/cookie-jar')
-CONFIG = Path('/etc/cookie-jar/app.env')
-SELF = '/usr/local/libexec/cookie-jar-deploy'
-MAIN = 'https://api.github.com/repos/iksaku/cookie-jar/git/ref/heads/main'
-LOCAL = 'http://10.0.2.167:8000'
-PUBLIC = 'https://cookie-jar.jglz.io'
-ENV = {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/nonexistent', 'LANG': 'C.UTF-8'}
-MAX_ARCHIVE = 200 * 1024 * 1024
-MAX_EXPANDED = 600 * 1024 * 1024
+root=/srv/cookie-jar
+config=/etc/cookie-jar/app.env
+self=/usr/local/libexec/cookie-jar-deploy
+main=https://api.github.com/repos/iksaku/cookie-jar/git/ref/heads/main
+public=https://cookie-jar.jglz.io
+stage='' stopped=false migrating=false owns_stage=false
 
+fail() { printf '%s\n' "$*" >&2; exit 1; }
 
-def command(*args, **kwargs):
-    return subprocess.run(args, check=True, env=ENV, **kwargs)
+switch_release() {
+    ln -sfn -- "$1" "$root/current.deploy"
+    mv -Tf -- "$root/current.deploy" "$root/current"
+}
 
+cleanup() {
+    local status=$?
+    trap - EXIT HUP INT TERM
+    set +e
+    if (( status != 0 )) && [[ $stopped == true ]]; then
+        if [[ $migrating == true ]]; then
+            printf 'Inspect %s and %s; SQLite may have changed.\n' "$release" "$recovery" > "$root/deploy-blocked"
+            systemctl stop cookie-jar
+            switch_release "$previous"
+            echo 'Binary link reverted; service STOPPED, operator review required.' >&2
+        else
+            systemctl start cookie-jar
+        fi
+    fi
+    if [[ $owns_stage == true ]]; then rm -rf -- "$stage"; fi
+    exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-def metadata(value):
-    if (set(value) != {'sha', 'run', 'attempt', 'digest'}
-            or not re.fullmatch('[0-9a-f]{40}', str(value['sha']))
-            or not re.fullmatch('[0-9a-f]{64}', str(value['digest']))
-            or any(type(value[key]) is not int or not 0 < value[key] < 10**12
-                   for key in ('run', 'attempt'))):
-        raise ValueError('Invalid deployment metadata')
-    return value
+read_metadata() {
+    jq -e '
+      keys == ["attempt", "digest", "health_url", "run", "sha"] and
+      (.sha | test("^[0-9a-f]{40}$")) and (.digest | test("^[0-9a-f]{64}$")) and
+      ([.run, .attempt] | all(type == "number" and . == floor and . > 0 and . < 1e12)) and
+      (.health_url | test("^http://([0-9]{1,3}\\.){3}[0-9]{1,3}:[0-9]{1,5}$"))
+    ' "$stage/request.json" >/dev/null
+    sha=$(jq -r .sha "$stage/request.json")
+    run=$(jq -r .run "$stage/request.json")
+    attempt=$(jq -r .attempt "$stage/request.json")
+    digest=$(jq -r .digest "$stage/request.json")
+    health_url=$(jq -r .health_url "$stage/request.json")
+}
 
+fetch() {
+    local status
+    local headers=(-H 'User-Agent: CookieJar-Deployment-Check/1.0' -H 'Cache-Control: no-cache')
+    if [[ ${3:-} == app ]]; then headers+=(-H 'Host: cookie-jar.jglz.io'); fi
+    status=$(curl --silent --show-error --fail --max-time 10 \
+        "${headers[@]}" --output "$2" --write-out '%{http_code}' --url "$1") || return
+    [[ $status == 200 ]]
+}
 
-def fetch(url, host=None):
-    headers = {'User-Agent': 'CookieJar-Deployment-Check/1.0', 'Cache-Control': 'no-cache'}
-    if host:
-        headers['Host'] = host
-    request = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(request, timeout=10) as response:
-        if response.status != 200 or response.url != url:
-            raise ValueError('Health/API request redirected or failed')
-        return response.read()
+assert_current() {
+    fetch "$main" "$stage/main.json"
+    [[ $(jq -r .object.sha "$stage/main.json") == "$sha" ]] || fail 'Commit no longer matches main'
+}
 
+unpack() {
+    local member name asset
+    local -A seen=()
+    # No links/devices, oversized expansions or ambiguous names, even outside the allowlist.
+    tar -tvzf "$stage/package.tar.gz" --numeric-owner --quoting-style=escape | awk '
+      substr($0, 1, 1) !~ /[-d]/ {exit 1}
+      {size += $3; if (NR > 10000 || size > 629145600) exit 1}
+    '
+    tar -tzf "$stage/package.tar.gz" --quoting-style=escape > "$stage/members"
+    : > "$stage/runtime"
+    while IFS= read -r member; do
+        name=${member#./}
+        name=${name%/}
+        [[ -n $name ]] || continue
+        [[ $name != /* && $name != *[!a-zA-Z0-9._/+@-]* && /$name/ != *'/../'* \
+            && /$name/ != *'/./'* && $name != *//* && ! ${seen[$name]+yes} ]] || fail 'Unsafe archive member'
+        seen[$name]=1
+        [[ $member != */ ]] || continue
+        case "$name" in
+            cookie-jar|AGENTS.md|.env.example|public/favicon.ico|public/robots.txt|resources/views/app.html|public/build/*|docs/*)
+                printf '%s\n' "$member" >> "$stage/runtime" ;;
+        esac
+    done < "$stage/members"
+    tar -xzf "$stage/package.tar.gz" -C "$release" --no-same-owner --no-same-permissions \
+        --no-recursion --verbatim-files-from -T "$stage/runtime"
+    [[ -f $release/cookie-jar && -f $release/resources/views/app.html ]]
+    jq -er '.["resources/js/app.js"] | .file, (.css // [])[]' \
+        "$release/public/build/manifest.json" > "$stage/assets"
+    mapfile -t assets < "$stage/assets"
+    ((${#assets[@]} > 0))
+    for asset in "${assets[@]}"; do
+        [[ $asset == assets/* && /$asset/ != *'/../'* && -f $release/public/build/$asset ]]
+    done
+    find "$release" -type d -exec chmod 0755 {} +
+    find "$release" -type f -exec chmod 0644 {} +
+    chmod 0755 "$release/cookie-jar"
+}
 
-def assert_current(info):
-    if json.loads(fetch(MAIN))['object']['sha'] != info['sha']:
-        raise ValueError('Commit no longer matches main; refusing obsolete release')
+snapshot() {
+    local storage=$root/shared/storage
+    [[ -d $storage && ! -L $storage && -f $storage/app/database.sqlite ]]
+    [[ -z $(find "$storage" -type l -print -quit) ]] || fail 'Storage contains symlinks'
+    mkdir -m 0700 "$recovery/storage"
+    tar -C "$storage" --exclude='./app/database.sqlite' --exclude='./app/database.sqlite-wal' \
+        --exclude='./app/database.sqlite-shm' -cf - . | tar -C "$recovery/storage" -xf -
+    sqlite3 -readonly "$storage/app/database.sqlite" ".backup '$recovery/storage/app/database.sqlite'"
+    [[ $(sqlite3 "$recovery/storage/app/database.sqlite" 'PRAGMA integrity_check') == ok ]]
+    printf 'Previous release: %s\n' "$previous" > "$recovery/READY"
+}
 
+health() {
+    local base asset
+    for base in "$health_url" "$public"; do
+        fetch "$base/up" "$stage/response" app || return
+        fetch "$base/login" "$stage/response" app || return
+        grep -Fq -- "${assets[0]}" "$stage/response" || return
+        for asset in "${assets[@]}"; do
+            fetch "$base/build/$asset" "$stage/response" app || return
+            cmp -s "$stage/response" "$release/public/build/$asset" || return
+        done
+    done
+}
 
-def unpack(archive, release):
-    """Validate every member; extract only runtime files, never privileged tools."""
-    seen = set()
-    total = 0
-    with tarfile.open(archive, 'r:gz') as bundle:
-        for index, member in enumerate(bundle):
-            path = PurePosixPath(member.name)
-            if (index > 10000 or path.is_absolute() or '..' in path.parts
-                    or not (member.isfile() or member.isdir())
-                    or member.name in seen):
-                raise ValueError('Unsafe archive member')
-            seen.add(member.name)
-            total += member.size
-            if total > MAX_EXPANDED:
-                raise ValueError('Expanded archive too large')
-            name = str(path)
-            runtime = (name in ('cookie-jar', 'AGENTS.md', '.env.example', 'public/favicon.ico',
-                       'public/robots.txt', 'resources/views/app.html')
-                       or name.startswith(('public/build/', 'docs/')))
-            if member.isdir() or not runtime:
-                continue
-            target = release / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with bundle.extractfile(member) as source, target.open('xb') as destination:
-                shutil.copyfileobj(source, destination)
-            target.chmod(0o755 if name == 'cookie-jar' else 0o644)
-    for required in ('cookie-jar', 'resources/views/app.html', 'public/build/manifest.json'):
-        if not (release / required).is_file():
-            raise ValueError(f'Missing runtime file: {required}')
-    manifest = json.loads((release / 'public/build/manifest.json').read_text())
-    entry = manifest['resources/js/app.js']
-    assets = [entry['file'], *entry.get('css', [])]
-    for name in assets:
-        path = PurePosixPath(name)
-        if path.is_absolute() or '..' in path.parts or not name.startswith('assets/'):
-            raise ValueError('Invalid manifest asset path')
-        if not (release / 'public/build' / name).is_file():
-            raise ValueError('Missing manifest asset')
-    for directory in (release, *[p for p in release.rglob('*') if p.is_dir()]):
-        directory.chmod(0o755)
-    return assets
+apply() {
+    read_metadata
+    exec 9> "$root/deploy.lock"
+    flock -n 9 || fail 'Another deployment is active'
+    [[ ! -e $root/deploy-blocked ]] || fail 'Deployment blocked: operator review required'
+    assert_current
+    if [[ -f $root/deploy-last-attempt.json ]]; then
+        jq -e --argjson run "$run" --argjson attempt "$attempt" \
+            '.run < $run or (.run == $run and .attempt < $attempt)' "$root/deploy-last-attempt.json" >/dev/null
+    fi
+    previous=$(readlink -e "$root/current")
+    [[ $(dirname "$previous") == "$root/releases" && -f $config ]]
+    release=$root/releases/gh-$run-$attempt-$sha
+    mkdir -m 0755 "$release"
+    unpack
+    ln -s "$root/shared/storage" "$release/storage"
+    ln -s "$config" "$release/.env"
+    # Retain the existing administrative tool, never install privileged tools from the tar.
+    if [[ -f $previous/bin/cookie-jar-clean-slate ]]; then
+        install -d -m 0755 "$release/bin"
+        install -m 0755 "$previous/bin/cookie-jar-clean-slate" "$release/bin/"
+    fi
+    cp "$stage/request.json" "$release/deployment.json"
+    assert_current
+    cp "$stage/request.json" "$root/deploy-last-attempt.json"
+    recovery=$root/backup-staging/$(basename "$release")
+    mkdir -p "$root/backup-staging"
+    mkdir -m 0700 "$recovery"
+    # Once stopping begins, every ordinary error/signal goes through recovery.
+    stopped=true
+    systemctl stop cookie-jar
+    snapshot
+    assert_current
+    migrating=true
+    printf 'Migration in progress: %s; recovery: %s\n' "$release" "$recovery" > "$root/deploy-blocked"
+    systemd-run --quiet --wait --collect "--unit=cookie-jar-migrate-$run-$attempt" \
+        --property=User=www-data --property=Group=www-data --property=UMask=0077 \
+        --property=NoNewPrivileges=true --property=ProtectSystem=strict --property=ProtectHome=true \
+        --property=PrivateTmp=true --property=RuntimeMaxSec=300 --property=TimeoutStopSec=30 \
+        --property=KillMode=control-group --property=StandardOutput=null --property=StandardError=null \
+        "--property=ReadWritePaths=$root/shared/storage" "--property=WorkingDirectory=$release" \
+        "--setenv=APP_BASE_PATH=$release" "$release/cookie-jar" migrate --force
+    switch_release "$release"
+    systemctl reset-failed cookie-jar
+    systemctl start cookie-jar
+    local healthy=false retry
+    for retry in {1..12}; do
+        if systemctl is-active --quiet cookie-jar && health; then healthy=true; break; fi
+        if (( retry < 12 )); then sleep 5; fi
+    done
+    [[ $healthy == true ]] || fail 'Release failed health checks'
+    rm -- "$root/deploy-blocked"
+    echo "Deployed $(basename "$release"); recovery set: $recovery"
+}
 
-
-def switch(release):
-    temporary = ROOT / 'current.deploy'
-    temporary.unlink(missing_ok=True)
-    temporary.symlink_to(release)
-    temporary.replace(ROOT / 'current')
-
-
-def health(release, assets):
-    for base, host in ((LOCAL, 'cookie-jar.jglz.io'), (PUBLIC, None)):
-        fetch(base + '/up', host)
-        login = fetch(base + '/login', host)
-        if assets[0].encode() not in login:
-            raise ValueError('Login does not reference the candidate assets')
-        for asset in assets:
-            body = fetch(base + '/build/' + asset, host)
-            if hashlib.sha256(body).digest() != hashlib.sha256(
-                    (release / 'public/build' / asset).read_bytes()).digest():
-                raise ValueError('Served asset differs from release')
-
-
-def snapshot(destination):
-    storage = ROOT / 'shared/storage'
-    # Do not follow unexpected links out of the private data tree.
-    if any(path.is_symlink() for path in storage.rglob('*')):
-        raise ValueError('Storage contains symlinks; operator review required')
-    shutil.copytree(storage, destination / 'storage', ignore=lambda directory, names: (
-        {'database.sqlite', 'database.sqlite-wal', 'database.sqlite-shm'}
-        if Path(directory) == storage / 'app' else set()))
-    database = storage / 'app/database.sqlite'
-    if not database.is_file():
-        raise ValueError('Existing production SQLite required')
-    with closing(sqlite3.connect(f'file:{database}?mode=ro', uri=True)) as source:
-        with closing(sqlite3.connect(destination / 'storage/app/database.sqlite')) as backup:
-            source.backup(backup)
-            if backup.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
-                raise ValueError('SQLite backup failed integrity check')
-
-
-def apply(stage):
-    info = metadata(json.loads((stage / 'request.json').read_text()))
-    with (ROOT / 'deploy.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if (ROOT / 'deploy-blocked').exists():
-            raise ValueError('Deployment blocked: operator must review previous failure')
-        assert_current(info)
-        watermark = ROOT / 'deploy-last-attempt.json'
-        if watermark.exists():
-            last = json.loads(watermark.read_text())
-            if (info['run'], info['attempt']) <= (last['run'], last['attempt']):
-                raise ValueError('Already attempted or older workflow run')
-        previous = (ROOT / 'current').resolve(strict=True)
-        if previous.parent != ROOT / 'releases' or not CONFIG.is_file():
-            raise ValueError('Existing release and private configuration required')
-        release = ROOT / 'releases' / f"gh-{info['run']}-{info['attempt']}-{info['sha']}"
-        release.mkdir(mode=0o755)
-        assets = unpack(stage / 'package.tar.gz', release)
-        (release / 'storage').symlink_to(ROOT / 'shared/storage')
-        (release / '.env').symlink_to(CONFIG)
-        # Preserve the already-installed administrative command. CI must not
-        # replace a script an operator later invokes as root through current.
-        cleaner = previous / 'bin/cookie-jar-clean-slate'
-        if cleaner.is_file():
-            (release / 'bin').mkdir()
-            (release / 'bin').chmod(0o755)
-            shutil.copyfile(cleaner, release / 'bin/cookie-jar-clean-slate')
-            (release / 'bin/cookie-jar-clean-slate').chmod(0o755)
-        (release / 'deployment.json').write_text(json.dumps(info) + '\n')
-        assert_current(info)
-        # Fence failed attempts too; reruns must have a greater attempt number.
-        watermark.write_text(json.dumps(info) + '\n')
-        recovery = ROOT / 'backup-staging' / release.name
-        recovery.mkdir(parents=True, mode=0o700)
-        recovery.chmod(0o700)
-        migrating = False
-        try:
-            command('/usr/bin/systemctl', 'stop', 'cookie-jar')
-            snapshot(recovery)
-            (recovery / 'READY').write_text(f'Previous release: {previous}\n')
-            # Stop here if main advanced during the potentially long data copy.
-            assert_current(info)
-            migrating = True
-            blocked = ROOT / 'deploy-blocked'
-            blocked.write_text(f'Migration in progress: {release}; recovery: {recovery}\n')
-            command('/usr/bin/systemd-run', '--quiet', '--wait', '--collect',
-                    f"--unit=cookie-jar-migrate-{info['run']}-{info['attempt']}",
-                    '--property=User=www-data', '--property=Group=www-data',
-                    '--property=UMask=0077', '--property=NoNewPrivileges=true',
-                    '--property=ProtectSystem=strict', '--property=ProtectHome=true',
-                    '--property=PrivateTmp=true', '--property=RuntimeMaxSec=300',
-                    '--property=TimeoutStopSec=30', '--property=KillMode=control-group',
-                    '--property=StandardOutput=null', '--property=StandardError=null',
-                    f'--property=ReadWritePaths={ROOT}/shared/storage',
-                    f'--property=WorkingDirectory={release}',
-                    f'--setenv=APP_BASE_PATH={release}',
-                    str(release / 'cookie-jar'), 'migrate', '--force')
-            switch(release)
-            command('/usr/bin/systemctl', 'reset-failed', 'cookie-jar')
-            command('/usr/bin/systemctl', 'start', 'cookie-jar')
-            for attempt in range(12):
-                try:
-                    command('/usr/bin/systemctl', 'is-active', '--quiet', 'cookie-jar')
-                    health(release, assets)
-                    break
-                except (OSError, ValueError, subprocess.SubprocessError):
-                    if attempt == 11:
-                        raise
-                    time.sleep(5)
-            blocked.unlink()
-            print(f"Deployed {release.name}; recovery set: {recovery}", flush=True)
-        except BaseException:
-            if migrating:
-                # A failed migration may have partially committed. Never guess
-                # schema compatibility and never restore persistent data silently.
-                (ROOT / 'deploy-blocked').write_text(
-                    f'Inspect {release} and {recovery}; SQLite may have changed.\n')
-                command('/usr/bin/systemctl', 'stop', 'cookie-jar')
-                switch(previous)
-                print('Binary link reverted; service STOPPED, operator review required.', flush=True)
-            else:
-                command('/usr/bin/systemctl', 'start', 'cookie-jar')
-            raise
-
-
-def receive(stream):
-    info = metadata(json.loads(stream.readline(4097)))
-    incoming = ROOT / 'incoming'
-    incoming.mkdir(mode=0o700, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix='upload-', dir=incoming))
-    submitted = False
-    try:
-        digest = hashlib.sha256()
-        size = 0
-        with (stage / 'package.tar.gz').open('xb') as package:
-            while chunk := stream.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_ARCHIVE:
-                    raise ValueError('Archive too large')
-                digest.update(chunk)
-                package.write(chunk)
-        if digest.hexdigest() != info['digest']:
-            raise ValueError('Package checksum mismatch')
-        (stage / 'request.json').write_text(json.dumps(info))
-        # The system service owns the operation after upload: disconnecting SSH
-        # or cancelling a runner must not kill a migration halfway through.
-        submitted = True
-        command('/usr/bin/systemd-run', '--quiet', '--wait', '--collect',
-                f"--unit=cookie-jar-deploy-{info['run']}-{info['attempt']}",
-                '--property=UMask=0077', SELF, '--apply', str(stage))
-    finally:
-        # The apply process, not this receiver, owns staging once launched.
-        # It cleans up even if SSH disconnects while systemd-run is waiting.
-        if not submitted:
-            shutil.rmtree(stage)
-
-
-def main():
-    if os.geteuid() != 0:
-        raise PermissionError('Run as root')
-    os.umask(0o077)
-    if len(sys.argv) == 1:
-        receive(sys.stdin.buffer)
-    elif len(sys.argv) == 3 and sys.argv[1] == '--apply':
-        stage = Path(sys.argv[2])
-        if stage.parent != ROOT / 'incoming' or not stage.name.startswith('upload-'):
-            raise ValueError('Invalid staging path')
-        try:
-            apply(stage)
-        finally:
-            shutil.rmtree(stage)
-    else:
-        raise ValueError('No public command-line arguments accepted')
-
-
-if __name__ == '__main__':
-    main()
+(( EUID == 0 )) || fail 'Run as root'
+if (( $# == 0 )); then
+    install -d -m 0700 "$root/incoming"
+    stage=$(mktemp -d "$root/incoming/upload-XXXXXXXX")
+    owns_stage=true
+    IFS= read -r -n 4096 request
+    ((${#request} < 4096)) || fail 'Metadata too large'
+    printf '%s\n' "$request" > "$stage/request.json"
+    read_metadata
+    head -c 209715201 > "$stage/package.tar.gz"
+    (( $(stat -c %s "$stage/package.tar.gz") <= 209715200 )) || fail 'Archive too large'
+    printf '%s  %s\n' "$digest" "$stage/package.tar.gz" | sha256sum --check --status
+    # The apply child cleans staging even when SSH disconnects while this waits.
+    owns_stage=false
+    systemd-run --quiet --wait --collect "--unit=cookie-jar-deploy-$run-$attempt" \
+        --property=UMask=0077 "$self" --apply "$stage"
+elif (( $# == 2 )) && [[ $1 == --apply && $2 == "$root"/incoming/upload-* \
+    && ${2#"$root/incoming/"} != */* && -d $2 && ! -L $2 ]]; then
+    stage=$2
+    owns_stage=true
+    apply
+else
+    fail 'No public command-line arguments accepted'
+fi

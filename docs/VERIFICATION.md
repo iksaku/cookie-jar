@@ -223,3 +223,27 @@ Pendientes: autorización y configuración del entorno/OIDC/tailnet, instalar el
 validar SSH root y health HTTPS desde la VM y limpieza del nodo efímero en un run
 autorizado. No hay evidencia nueva de producción ni restauración de Snapshooter.
 Los requisitos y límites de rollback están en AUTO_DEPLOY.md; nada está activado.
+
+### Simplificación a Bash y direcciones configurables
+
+El helper y el paso de transferencia se reescribieron en Bash: `jq` para JSON,
+`sha256sum` para el paquete, `sqlite3 .backup` para SQLite y `curl`/`cmp` para health
+y contenido exacto de assets. No requieren Python para desplegar; se conservan las
+pruebas Python operativas preexistentes en CI. `DEPLOY_HOST` sigue siendo la IP
+Tailscale del environment y `DEPLOY_HEALTH_URL` permite cambiar la dirección interna
+sin editar código. Debe instalarse la nueva revisión del helper antes de usarla.
+
+Pasaron `bash -n`, ShellCheck 0.10.0, actionlint 1.7.12, las cuatro pruebas operativas
+existentes y `git diff --check`. La validación desechable ejecutó recepción y apply
+con tar/SQLite/curl reales, HTTP local y systemd/migración sustituidos: entrega correcta,
+fallos de backup/migración/arranque/health local y público, SHA obsoleto antes de tocar
+el servicio y después del backup, bloqueo de recuperación, intento viejo, checksum y
+metadata inválidos, y archivo con symlink. Se comprobó recuperación previa a migrar,
+servicio detenido después de migrar, conservación de datos y limpieza de staging.
+También pasó backup con datos confirmados aún en WAL y extracción del tar real de
+la aplicación con permisos y allowlist. El paso exacto del workflow pasó con IP/URL
+distintas y rechazó destinos fuera de Tailscale y URLs no admitidas.
+
+No se probaron nuevas unidades systemd ni deploy en la VM real. El CI de push/PR
+de la versión Python publicada pasó; esta validación Bash es local y no implica un
+despliegue ni cambios de configuración de producción.
