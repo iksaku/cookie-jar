@@ -6,7 +6,7 @@ umask 077
 
 root=/srv/cookie-jar
 config=/etc/cookie-jar/app.env
-self=/usr/local/libexec/cookie-jar-deploy
+self=$(readlink -f "$0")
 main=https://api.github.com/repos/iksaku/cookie-jar/git/ref/heads/main
 public=https://cookie-jar.jglz.io
 stage='' stopped=false migrating=false owns_stage=false
@@ -158,6 +158,9 @@ apply() {
         install -m 0755 "$previous/bin/cookie-jar-clean-slate" "$release/bin/"
     fi
     cp "$stage/request.json" "$release/deployment.json"
+    assert_current
+    # Provision from this run's trusted control directory while the previous app is still up.
+    "${self%/*}/install-sockudo"
     assert_current
     cp "$stage/request.json" "$root/deploy-last-attempt.json"
     recovery=$root/backup-staging/$(basename "$release")

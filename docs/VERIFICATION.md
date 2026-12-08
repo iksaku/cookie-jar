@@ -497,3 +497,21 @@ No se probó Protocol V2, una actualización del ejecutable servidor, WSS del do
 real, carga ni restauración de backups. Siguen pendientes las decisiones sobre
 memoria en producción y confianza de la LAN descritas arriba. No se hizo push,
 deploy ni cambios de settings compartidos o del host vivo.
+
+### Primer auto-deploy en un host sin Sockudo
+
+En un namespace desechable de Debian 13 amd64, el paso Bash del workflow envió
+los archivos de control con `git archive` y el tar optimizado por separado. El
+receptor ejecutó el instalador con la unidad HTTP anterior, sin Sockudo previo
+ni variables de live. Un tar de Sockudo corrupto abortó antes de llamar a
+`systemctl stop`. Con el tar oficial, `www-data` ejecutó `/usr/local/bin/sockudo
+--version` (5.3.0). Las migraciones y la copia SQLite fueron reales; la fila y
+el archivo de foto de prueba sobrevivieron, y la unidad HTTP y `app.env` no
+cambiaron. Un segundo deploy reutilizó el binario sin descargarlo. La unidad
+Sockudo quedó deshabilitada; `systemctl --root` creó la dependencia correcta
+solo al habilitarla explícitamente en otra raíz de prueba.
+
+En este ensayo se simularon SSH, respuestas de GitHub y health HTTP, `daemon-reload`
+y supervisión systemd. Las bibliotecas ya estaban instaladas; la prueba operativa
+cubre con dobles la llamada a apt cuando falta una. No verifica la salida HTTPS
+de la VM, disponibilidad de mirrors, WSS público ni un restore de producción.

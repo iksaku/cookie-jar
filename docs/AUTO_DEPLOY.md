@@ -1,4 +1,4 @@
-# Auto-deploy después de CI, pendiente de configurar
+# Auto-deploy después de CI
 
 Cada push a cualquier rama y cada PR (incluidos PR de forks) ejecutan CI. Solo los pushes a `main` de
 `iksaku/cookie-jar`, directos o por merge de PR, continúan con **empaquetado → deploy**
@@ -138,33 +138,30 @@ reautenticarla como efecto colateral del alta de CI.
 Revisar primero [DEPLOYMENT.md](DEPLOYMENT.md). Se usa la cuenta root existente,
 pero una identidad Tailscale nueva de GitHub, no las credenciales del orb. No se
 crean usuarios ni reglas sudoers y la aplicación sigue como `www-data:www-data`.
-El administrador conserva su canal de recuperación. Antes de hacer merge, desde el
-checkout revisado de este PR en una máquina con Tailscale y acceso root autorizado
-a la VM, instalar el helper por el canal existente. No requiere copiar el repo
-completo ni ejecutar el helper. Este comando **no se ha ejecutado sobre la VM**:
-
-```sh copy Copy Helper Installation
-tailscale ssh root@100.90.216.32 'set -eu
-  install -d -o root -g root -m 0755 /usr/local/libexec
-  cat > /usr/local/libexec/cookie-jar-deploy
-  chown root:root /usr/local/libexec/cookie-jar-deploy
-  chmod 0755 /usr/local/libexec/cookie-jar-deploy
-  install -d -o root -g root -m 0700 /srv/cookie-jar/incoming
-' < deploy/cookie-jar-deploy
-```
+El administrador conserva su canal de recuperación. El job `deploy` extrae del
+árbol Git del SHA probado cuatro archivos: helper, instalador Sockudo, licencia y
+unidad Sockudo. Los transfiere por SSH a un directorio nuevo y privado bajo
+`/usr/local/libexec/cookie-jar/gh-<run_id>-<attempt>/`. Usa ese helper también
+para el hijo de systemd. No necesita que el helper antiguo conozca Sockudo ni lo
+sobrescribe. Conservar los archivos del intento mientras esté en curso.
 
 El helper Bash coordina releases, backup, migración y health; **no restringe al runner root**.
 Recibe JSON y tar por stdin, valida SHA256/tamaño/rutas y rechaza enlaces/dispositivos.
 El tar instala runtime/documentación, no helper, unidades ni firewall. Conserva la
 utilidad administrativa de limpieza de la release previa para mantener su enlace.
 
-**Preparación Sockudo:** antes del primer deploy live, seguir la sección Sockudo de
-[DEPLOYMENT.md](DEPLOYMENT.md): instalar sus bibliotecas, ejecutar el instalador
-revisado fijado a 5.3.0, actualizar las tres unidades y firewall (8000/8080), configurar
-credenciales privadas/guard y el matcher Caddy `/app/*`. El helper de despliegue también
-debe actualizarse por el canal administrativo. Nunca se ejecuta el instalador ni se
-instalan unidades privilegiadas desde el tar recibido por CI. El ELF externo no viaja
-en el paquete. Aprovisionar **antes** de hacer merge, no esperar que el push lo haga.
+**Primer deploy sin Sockudo:** con el lock adquirido y el paquete y SHA de `main`
+validados, el helper ejecuta el instalador del directorio de control **antes de
+detener HTTP**. Instala bibliotecas Debian ausentes, verifica los dos hashes de
+Sockudo 5.3.0, comprueba que www-data puede ejecutarlo e instala su unidad. Un
+fallo aquí no cambia `current` ni inicia backup/migración. No se ejecuta código
+privilegiado del tar de aplicación. En deploys posteriores verifica la copia
+instalada. El aprovisionamiento persiste aunque luego falle el deploy de la app.
+
+Esto prepara el host sin abrir 8080 ni escribir credenciales o habilitar la
+unidad. Sin configuración live, la galería sigue por HTTP. Para **activar** WSS,
+seguir [DEPLOYMENT.md](DEPLOYMENT.md): revisar/aplicar el firewall, configurar
+Caddy `/app/*`, credenciales privadas y opt-in de memoria, y habilitar la unidad.
 `Wants`/`PartOf` acompañan el stop/start de la app al cambiar `current`. Si
 `cookie-jar-sockudo` está habilitado, health exige su proceso activo además del HTTP
 y assets; el handshake WSS, auth privada y recepción de eventos requieren el smoke
@@ -213,7 +210,7 @@ se descarga de un run ajeno ni se publica como release pública. En este repo p�
 no considerarlo un almacén confidencial: nunca contiene configuración o datos privados.
 
 La entrega privada transmite el paquete por stdin de `tailscale ssh root@IP`
-a `/usr/local/libexec/cookie-jar-deploy`, sin sudo. Tras verificar el tar, el helper
+al helper del intento, sin sudo. Tras verificar el tar, el helper
 lanza una unidad systemd independiente del SSH y toma `flock`. Cancelar un workflow o
 perder conexión ya no mata una migración en curso; revisar journald/estado antes de
 reintentar, porque un timeout del runner no prueba que el servidor haya abortado.
@@ -277,14 +274,15 @@ Las pruebas autenticadas se ejecutan en CI con fixtures, no con la contraseña r
 - [ ] Revisar/aceptar la pausa de backup y la política de fallo cerrado tras migraciones.
 - [ ] Confirmar backup externo recuperable, disco/retención, rutas y ausencia de otros escritores.
 - [ ] Autorizar separadamente cambios de VM, confianza/política Tailscale y settings GitHub.
-- [ ] Instalar el helper y confirmar acceso root solo a la VM prevista con la identidad CI.
+- [ ] Confirmar acceso root solo a la VM prevista y salida a GitHub Releases y a los repositorios Debian si faltan bibliotecas.
 - [ ] Crear/proteger `production`, configurar confianza OIDC y las cuatro variables del entorno.
 - [ ] Autorizar incorporar el código revisado a `main`: **ese push ya puede desplegar**
       si la configuración está lista y CI pasa; no existe un segundo interruptor.
 - [ ] Comprobar health, journald, fotos/cuenta y desaparición del nodo efímero del primer run.
 
-No usar cancelaciones a mitad de una migración como mecanismo de rollback. No se ha
-incorporado el workflow a `main` remoto ni desplegado desde esta implementación.
+No usar cancelaciones a mitad de una migración como mecanismo de rollback. El
+[deploy previo](https://github.com/iksaku/cookie-jar/actions/runs/47428409002)
+pasó con el helper anterior; no verifica el nuevo aprovisionamiento en la VM.
 
 ## Fuentes oficiales consultadas
 

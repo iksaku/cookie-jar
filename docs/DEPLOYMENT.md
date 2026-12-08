@@ -264,12 +264,14 @@ El GNU oficial necesita libssl.so.3, libcrypto.so.3, libz.so.1 y libzstd.so.1, a
 de libc/libm/libgcc; los paquetes Debian 13 del paso 2 los suministran. No se ha
 probado Debian 12, Alpine, ARM ni la CPU de la VM con este nuevo ejecutable.
 
-El instalador copia las unidades app/Sockudo y hace `daemon-reload`; **no habilita,
-inicia ni reinicia servicios** y no modifica `.env`, datos ni el firewall activo.
+El instalador añade las bibliotecas Debian que falten, copia solo la unidad Sockudo
+y hace `daemon-reload`. No habilita ni arranca Sockudo y conserva la unidad HTTP,
+el `.env`, los datos y el firewall activo.
 No es una transacción sobre toda la configuración del host: si falla al copiar una
 unidad, corregir permisos/disco y repetir antes de activar. El tar contiene el instalador
-y licencia, no el ELF de Sockudo. Auto-deploy no ejecuta instaladores/unidades del tar;
-el administrador debe aprovisionar esta revisión por separado antes del primer deploy.
+y licencia, no el ELF de Sockudo. Auto-deploy ejecuta el instalador del mismo commit
+de `main` por un canal separado del tar, antes de la pausa de HTTP. La VM no necesita
+tener Sockudo ni un helper actualizado antes del push (ver [AUTO_DEPLOY.md](AUTO_DEPLOY.md)).
 
 La aplicación registra `SockudoServiceProvider` del SDK oficial
 [`sockudo-laravel-rust` 0.2.0](https://github.com/sockudo/sockudo/tree/59273366f71c853d528a64678ef3a6059a1c7309/server-sdks/sockudo-laravel-rust),
@@ -358,15 +360,16 @@ sudo systemctl is-active cookie-jar cookie-jar-sockudo
 sudo journalctl -u cookie-jar-sockudo -n 50 --no-pager
 ```
 
-`Wants` inicia Sockudo con HTTP, `PartOf` lo detiene/reinicia al detener/reiniciar
+`enable` añade Sockudo a `cookie-jar.service.wants` sin cambiar la unidad HTTP;
+`PartOf` lo detiene/reinicia al detener/reiniciar
 la app; `Before` ordena procesos, **no espera disponibilidad de sockets**. Un fallo
 de Sockudo no detiene HTTP. Cada unidad reinicia sus propios fallos y limita bucles.
 El helper de auto-deploy exige además Sockudo activo si su unidad está habilitada;
 esto no prueba el handshake WSS ni la publicación/autorización de eventos.
 
-Para volver a HTTP sin live: poner `BROADCAST_CONNECTION=discard`, deshabilitar
-`cookie-jar-sockudo` y reiniciar `cookie-jar`. `Wants` sigue invocando el launcher,
-que termina sin abrir un listener. No cambies permisos/autorización de fotos.
+Para volver a HTTP sin live: poner `BROADCAST_CONNECTION=discard`, ejecutar
+`systemctl disable --now cookie-jar-sockudo` y reiniciar `cookie-jar`.
+No cambies permisos/autorización de fotos.
 
 ### Limpieza manual entre pruebas
 
@@ -468,11 +471,11 @@ sudo journalctl -u cookie-jar -n 50 --no-pager
 Repite las comprobaciones HTTP y de fotos. Conserva la release anterior hasta validar. Volver el symlink solo revierte código/assets, **no** la base ni una migración incompatible; no ejecutes una restauración sin decidir qué datos se perderían. SQLite/fotos permanecen en `shared/storage` aunque cambies `current`.
 
 La unidad `PartOf` detiene también Sockudo durante la pausa y `Wants` lo vuelve a
-arrancar desde la release nueva. Aprovisiona unidades/firewall/helper revisados antes
-del primer update live: auto-deploy descarta esos archivos del tar deliberadamente.
-Actualizar la app **no** actualiza Sockudo: para cambiarlo revisa versión, dos hashes,
-licencia, dependencias y guard/config de upstream en `install-sockudo`, conserva la
-versión anterior y ejecuta el instalador revisado con ambos servicios detenidos.
+arrancar desde la release nueva si está habilitado. El auto-deploy aprovisiona la
+versión del instalador de ese commit. Antes de habilitar live por primera vez hay que
+configurar firewall, Caddy y `.env`. Para cambiar la versión del servidor revisa el
+pin, ambos hashes, licencia, dependencias y guard/config en `install-sockudo` y conserva
+la versión anterior; no cambies el pin sin planificar también el siguiente reinicio.
 Actualizar el SDK exige revisar explícitamente el commit Git y el lockfile y repetir
 auth privada, publish/exclusión del emisor, outage y reconexión contra el servidor
 fijado; no supone actualizar el ELF ni habilitar Protocol V2.
@@ -484,8 +487,8 @@ Para rollback del servidor, detener ambos servicios y cambiar atómicamente
 `/usr/local/bin/sockudo` al ejecutable anterior verificado; no volver a ejecutar el
 instalador nuevo, que seleccionaría su pin. Restituir configuración compatible y
 arrancar/verificar. Para volver a una app **anterior al PoC**, además detener y
-deshabilitar Sockudo y restaurar la unidad app anterior sin `Wants=...sockudo`, con
-`daemon-reload`: ese binario no conoce `sockudo:start`. Un fallo post-migración del
+deshabilitar Sockudo: ese binario no conoce `sockudo:start` y la unidad HTTP no
+debe pedir el servicio. Un fallo post-migración del
 helper deja ambos servicios detenidos y requiere decidir compatibilidad/restauración;
 no debe arrancarse automáticamente un binario viejo contra una SQLite incompatible.
 

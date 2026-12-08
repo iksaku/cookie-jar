@@ -1,6 +1,6 @@
 [Unit]
 Description=Cookie Jar - Laravel Rust demo
-Wants=network-online.target cookie-jar-sockudo.service
+Wants=network-online.target
 Requires=cookie-jar-firewall.service
 After=network-online.target cookie-jar-firewall.service
 StartLimitIntervalSec=60

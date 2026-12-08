@@ -21,6 +21,16 @@ install -d -o root -g root -m 0755 /usr/local/lib/sockudo /usr/local/bin
 exec 9>/usr/local/lib/sockudo/install.lock
 flock -n 9
 trap 'if [[ -n $temporary ]]; then rm -rf -- "$temporary"; fi; rm -f -- "$link.new"' EXIT
+missing=()
+for package in libssl3t64 zlib1g libzstd1; do
+    if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) != installed ]]; then
+        missing+=("$package")
+    fi
+done
+if ((${#missing[@]})); then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --no-remove --no-upgrade "${missing[@]}"
+fi
 if [[ ! -e $destination ]]; then
     temporary=$(mktemp -d /usr/local/lib/sockudo/.install-XXXXXXXX)
     curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -47,6 +57,6 @@ printf '%s  %s\n' "$binary_digest" "$destination/sockudo" | sha256sum --check --
 [[ $(runuser -u www-data -g www-data -- /usr/bin/env -i "$destination/sockudo" --version) == "sockudo $version" ]]
 ln -sfn -- "$destination/sockudo" "$link.new"
 mv -Tf -- "$link.new" "$link"
-install -o root -g root -m 0644 "$source_dir/cookie-jar-sockudo.service" "$source_dir/cookie-jar.service" /etc/systemd/system/
+install -o root -g root -m 0644 "$source_dir/cookie-jar-sockudo.service" /etc/systemd/system/
 systemctl daemon-reload
-echo "Installed Sockudo $version and units; services have NOT been started or enabled."
+echo "Installed Sockudo $version and its unit; enablement and running services are unchanged."

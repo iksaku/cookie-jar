@@ -36,9 +36,12 @@ class SockudoInstallTest(unittest.TestCase):
             script = script.replace('c2d1f34d26db614ca98047b36d88a81b17915991d1d2ef0963f6070503c86ac4', hashlib.sha256(binary).hexdigest())
             installer = root / "install-sockudo"
             installer.write_text(script)
-            for name in ("cookie-jar.service", "cookie-jar-sockudo.service", "sockudo.LICENSE"):
+            for name in ("cookie-jar-sockudo.service", "sockudo.LICENSE"):
                 (root / name).write_bytes((ROOT / "deploy" / name).read_bytes())
+            (units / "cookie-jar.service").write_text("existing host unit")
             stubs = {
+                "dpkg-query": '#!/bin/sh\n[ "$3" = "${MISSING_PACKAGE:-}" ] || printf installed\n',
+                "apt-get": '#!/bin/sh\nprintf "%s\\n" "$*" >> "$APT_LOG"\n',
                 "getent": '#!/bin/sh\nexit 0\n',
                 "runuser": '#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n',
                 "install": '#!/bin/bash\nargs=(); while (($#)); do case "$1" in -o|-g) shift 2;; *) args+=("$1"); shift;; esac; done\nexec /usr/bin/install "${args[@]}"\n',
@@ -50,7 +53,8 @@ class SockudoInstallTest(unittest.TestCase):
                 tool = tools / name
                 tool.write_text(source)
                 tool.chmod(0o755)
-            env = {**os.environ, "ARCHIVE": str(archive)}
+            apt_log = root / "apt.log"
+            env = {**os.environ, "ARCHIVE": str(archive), "APT_LOG": str(apt_log)}
 
             def run(**overrides):
                 return subprocess.run(["bash", str(installer)], env={**env, **overrides}, capture_output=True, text=True)
@@ -65,6 +69,12 @@ class SockudoInstallTest(unittest.TestCase):
                 self.assertEqual(active.stat().st_mode & 0o777, 0o755)
                 self.assertEqual((units / "cookie-jar-sockudo.service").read_bytes(), (ROOT / "deploy/cookie-jar-sockudo.service").read_bytes())
                 self.assertEqual((version / "LICENSE").read_bytes(), (ROOT / "deploy/sockudo.LICENSE").read_bytes())
+                self.assertEqual((units / "cookie-jar.service").read_text(), "existing host unit")
+            self.assertFalse(apt_log.exists())
+            self.assertEqual(run(MISSING_PACKAGE="libssl3t64").returncode, 0)
+            self.assertEqual(apt_log.read_text().splitlines(), [
+                "update", "install -y --no-install-recommends --no-remove --no-upgrade libssl3t64",
+            ])
 
             # Failed upgrade must not change the active link or installed units.
             old = local / "lib/sockudo/previous"
