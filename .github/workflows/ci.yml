@@ -64,10 +64,11 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cargo/build/laravel-rust
-            target
-          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}-${{ github.sha }}
+            target/debug
+          # Keep runner, container and compiler settings isolated across fallbacks.
+          key: rust-checks-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
           restore-keys: |
-            rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml') }}-
+            rust-checks-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-
 
       - name: Lint Rust targets
         run: cargo clippy --locked --all-targets -- -D warnings
@@ -101,6 +102,18 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24.23.0'
+      - name: Cache Rust release dependencies and build artifacts
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          # This image uses CARGO_HOME=/usr/local/cargo, not $HOME/.cargo.
+          path: |
+            /usr/local/cargo/registry
+            /usr/local/cargo/git
+            /usr/local/cargo/build/laravel-rust
+            target/release
+          key: rust-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
+          restore-keys: |
+            rust-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-
       - name: Build and package the release
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
