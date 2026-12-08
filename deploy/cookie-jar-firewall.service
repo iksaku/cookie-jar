@@ -1,5 +1,5 @@
 [Unit]
-Description=Cookie Jar - restrict port 8000 to LAN Caddy
+Description=Cookie Jar - restrict HTTP and Sockudo to LAN Caddy
 Before=cookie-jar.service
 
 [Service]

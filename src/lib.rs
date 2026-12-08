@@ -17,7 +17,10 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<model::Users<models::User>>();
         })
         .with_routing(|routing, _| {
-            routing.web(http::routes).health("/up");
+            routing
+                .web(http::routes)
+                .channels(http::channels)
+                .health("/up");
         })
         .with_middleware(|middleware, config| {
             if let Some(proxies) = &config.section::<config::Deployment>().trusted_proxies {

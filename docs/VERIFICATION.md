@@ -324,3 +324,107 @@ V8 ejecuta solo código compilado de confianza y comparte proceso con Rust: no h
 cuota de heap, recuperación frente a OOM/fallo nativo ni aislamiento de proceso.
 SSR no sustituye JavaScript para formularios/subidas ni modifica el conjunto de datos
 que hay que respaldar. `INERTIA_SSR=false` permite volver a CSR tras reiniciar.
+
+## Preparación Sockudo · 7 de diciembre de 2026
+
+Se importaron mediante `download_thread_changes` los trece archivos del PoC real de
+[este thread](https://ampcode.com/threads/T-01a242ee-6fdb-7580-b8fa-248170fa2e8b),
+captura `cap_01a24ee6bded76458f79e9898d715e5e`, sobre `origin/main`
+`a4f7ccdd55d8472200dead6b9037eeda15aeeabc`. La diferencia posterior al punto de
+partida del PoC era el `APP_NAME` fijado en `src/testing.rs`, que se conservó.
+Esto es preparación local sin commit/push, acceso a la VM, cambios de Caddy/GitHub/
+tailnet, activación ni despliegue de producción. Los resultados del PoC original
+siguen separados en SOCKUDO_POC.md.
+
+- `npm ci`, `npm run build`, `cargo build --locked -j 2`, `cargo fmt --all -- --check`
+  y `cargo clippy --locked --all-targets -j 2 -- -D warnings`: aprobados en el orb
+  Debian 13 amd64 con Rust 1.100.1 y Node 26.13.1. CI sigue usando Node 24.
+- `cargo test --locked -j 2`: **10 pruebas aprobadas**, seis de flujos/launcher y
+  cuatro SSR. Incluyen privacidad/propiedad, evento vacío/exclusión de socket,
+  autorización del canal y el nuevo contrato CLI: producción bloqueada sin opt-in,
+  modo discard sin proceso y entorno mínimo/credenciales correctas al hacer exec,
+  sin heredar un secreto ajeno ni publicarlo en el mensaje de rechazo.
+- `LARAVEL_BYPASS_ENV_CHECK=1 npm test`: **8 pruebas Vue aprobadas**, incluidos
+  progreso, mezcla éxito/error, carrera listas/subida sin duplicación e hidratación.
+- `python3 -m unittest discover -s tests -p 'test_*.py' -v`: **5 pruebas aprobadas**.
+  El nuevo test ejecuta checksum/tar/instalación/enlace reales en un árbol temporal;
+  sustituye privilegios/NSS, red, ldd y systemd. Cubre repetición, descarga corrupta,
+  biblioteca ausente sin cambiar el enlace/unidades activos y binario cacheado alterado.
+- `bash -n`, ShellCheck 0.10.0 sobre instalador/helper/empaquetador y
+  `git diff --check`: aprobados. La licencia MIT incluida coincide byte por byte con
+  upstream v5.3.0. La auditoría de producción tiene cero vulnerabilidades; permanecen
+  las cinco moderadas de desarrollo documentadas, sin overrides.
+- `CARGO_BUILD_JOBS=2 bash scripts/package.sh`: aprobado, ejecutable optimizado y
+  tar reales. Se extrajo en otra base aislada y se comprobaron bytes exactos de
+  instalador/unidades/licencia, modo 0755, assets y ausencia de `.env`, SQLite,
+  fotos, fuentes y `node_modules`. Ese ELF ejecutó las cinco migraciones embebidas
+  y rechazó `sockudo:start` en producción sin opt-in, con configuración dummy válida.
+  `ldd` resolvió solo libgcc_s, libm, libc y el loader GNU. El smoke systemd/HTTP/
+  navegador descrito abajo usó el binario debug de la misma fuente; sobre el tar
+  optimizado se probaron migraciones/guard, no se repitió todo el smoke de sockets.
+
+Además se ejecutó el **instalador con el release oficial real** descargado por HTTPS,
+dos veces, cambiando solo los destinos a un árbol desechable y omitiendo su
+`daemon-reload`. Ambos SHA256 coincidieron; `ldd` resolvió todas las bibliotecas.
+Los archivos quedaron root:root 0755 y el `--version` se ejecutó realmente como
+`www-data:www-data`, sin sustituir runuser, NSS, checksum, tar ni install.
+
+Se arrancaron después unidades **systemd reales**, con nombres y rutas desechables,
+las mismas restricciones `ProtectHome`, `ProtectSystem`, `NoNewPrivileges`,
+`PrivateTmp`, `ReadWritePaths`, usuario/grupo, reinicios y timeouts. Un bind mount
+del fixture bajo `/run` permitió conservar `ProtectHome=true`. Solo la unidad de
+firewall se sustituyó por un no-op para no tocar la red activa del orb.
+`systemd-analyze verify` aprobó las unidades; el proceso principal observado fue
+`sockudo`, no un wrapper esperando. El entorno fue `APP_ENV=production`, opt-in
+explícito y credenciales dummy exclusivas del fixture; SQLite/fotos/cuenta/sesión
+independientes, sin leer ni copiar secretos de producción.
+
+El smoke de protocolo/HTTP con esos procesos aprobó login real, SSR sin secret en
+HTML, firma de canal privado y recepción de `PhotoSaved` con payload vacío después
+de subir. Probó rechazo de otro canal/visitante anónimo y Origin ajeno, descargas
+autenticadas con bytes exactos y `private, no-store`, y redirección anónima. Con
+Sockudo realmente detenido una subida siguió devolviendo 200 y bytes persistidos;
+al arrancarlo volvió a aceptar conexiones. Reiniciar la app cambió el PID Sockudo;
+detenerla llevó también Sockudo a `inactive`, y arrancarla levantó ambos conservando
+sesión/fotos. La propagación `PartOf` drena asíncronamente: `systemctl stop` de la
+app puede terminar mientras Sockudo aún está `deactivating`; se esperó su cierre
+antes de dar por terminado el caso. No se hizo una migración incompatible ni se
+simuló una restauración de backup. Los logs inspeccionados no contenían el secret
+dummy y sí la advertencia upstream sobre memoria en producción.
+
+Un caso adicional cambió `current` a otra release y después volvió a la anterior,
+deteniendo explícitamente ambas unidades entre cambios. Se comprobó el ejecutable
+real del PID HTTP en cada release, Sockudo activo desde el path estable, `/up` 200,
+filas de fotos idénticas y hashes SHA256 de todos los archivos sin cambios. Ambas
+releases usaban el mismo build/esquema: prueba selección/lifecycle y rollback de
+código compatible, no una actualización entre versiones de Sockudo ni rollback
+de migraciones. Al terminar se retiraron servicios, enlaces de unidades y mount
+desechables del orb; no se dejaron listeners de prueba.
+
+El primer smoke esperaba erróneamente `connection_established` para un Origin
+rechazado, y otro comprobó `inactive` sin esperar el drenado; se corrigieron las
+expectativas y pasó la repetición completa. No se presentan esos intentos como
+fallos de producción ni se relajó el rechazo de Origin.
+
+Chromium real abrió dos pestañas de la misma cuenta contra esos servicios. La
+observadora mostró cinco fotos decodificadas; una subida por el input real de la
+otra pestaña llevó ambas a seis. Se comprobaron seis tarjetas, imágenes decodificadas
+y un marcador JavaScript que permaneció en el documento observador: no fue una
+recarga completa. No hubo errores JavaScript. Esto comprueba DOM/interacción del
+PoC integrado, no cambia el diseño visual ni acredita Safari o WSS de producción.
+
+**Firewall:** nftables 1.1.3 validó el cuerpo completo de las reglas nuevas 8000/8080
+en un namespace de red desechable. El check del archivo completo falla en el kernel
+6.1 del orb porque no soporta el comando `destroy` ya existente; no se eliminó esa
+defensa ni se aplicó el filtro a la red activa. Revalidar el archivo íntegro sobre el
+kernel Debian 13 de destino antes de activar. Esta prueba tampoco verifica rechazo
+desde otro equipo LAN, Caddy real, CDN, HTTPS/WSS ni reinicio de toda la VM.
+
+Pendiente de decisión antes de activar: aceptar notificaciones volátiles de un único
+nodo pese a la advertencia de upstream, o diseñar backends persistentes; decidir si
+la LAN Caddy→VM es confiable o usar Tailscale/TLS interno. Después requiere autorización
+separada para instalar dependencias/unidades/firewall/helper, configurar credenciales
+y proxy y desplegar. No hay garantía de entrega durable ni revocación inmediata de
+sockets en dispositivos remotos. El procedimiento y rollback de ejecutable/config
+se documentan en DEPLOYMENT.md; el rollback de SQLite sigue siendo una decisión de
+recuperación distinta. Ninguna prueba aquí acredita restauración de Snapshooter.

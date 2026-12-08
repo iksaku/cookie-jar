@@ -158,6 +158,21 @@ Recibe JSON y tar por stdin, valida SHA256/tamaño/rutas y rechaza enlaces/dispo
 El tar instala runtime/documentación, no helper, unidades ni firewall. Conserva la
 utilidad administrativa de limpieza de la release previa para mantener su enlace.
 
+**Preparación Sockudo:** antes del primer deploy live, seguir la sección Sockudo de
+[DEPLOYMENT.md](DEPLOYMENT.md): instalar sus bibliotecas, ejecutar el instalador
+revisado fijado a 5.3.0, actualizar las tres unidades y firewall (8000/8080), configurar
+credenciales privadas/guard y el matcher Caddy `/app/*`. El helper de despliegue también
+debe actualizarse por el canal administrativo. Nunca se ejecuta el instalador ni se
+instalan unidades privilegiadas desde el tar recibido por CI. El ELF externo no viaja
+en el paquete. Aprovisionar **antes** de hacer merge, no esperar que el push lo haga.
+`Wants`/`PartOf` acompañan el stop/start de la app al cambiar `current`. Si
+`cookie-jar-sockudo` está habilitado, health exige su proceso activo además del HTTP
+y assets; el handshake WSS, auth privada y recepción de eventos requieren el smoke
+de dos pestañas posterior. Sin habilitar esa unidad no hay garantía de health live.
+Con `discard` el launcher termina sin proceso, por lo que también debe deshabilitarse
+la unidad al desactivar live. El fallo post-migración detiene ambos por `PartOf`;
+no hay rollback automático del servidor Sockudo ni de la configuración compartida.
+
 Verificar que la SQLite activa es exactamente
 `/srv/cookie-jar/shared/storage/app/database.sqlite`, que las fotos están dentro de
 ese `storage`, que no hay symlinks ni otros escritores a esos datos, y que `current`

@@ -49,7 +49,7 @@ su política de reinicio, sin prometer aislamiento frente a fallos del motor.
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y ca-certificates libgcc-s1 libc6 sqlite3 jq curl tar nftables bash coreutils util-linux
+sudo apt-get install -y ca-certificates libgcc-s1 libc6 libssl3t64 zlib1g libzstd1 sqlite3 jq curl tar nftables bash coreutils util-linux
 ```
 
 El agente de despliegue debe comprobar y preparar **usuario y grupo por nombre**, sin fijar UID/GID. Ejecuta este bloque idempotente antes de crear permisos. Si NSS falla, encuentra una cuenta privilegiada o un shell de login, informa del conflicto y no modifica la cuenta existente:
@@ -211,13 +211,25 @@ El comando exige al menos 12 caracteres y como máximo 72 bytes, guarda Bcrypt y
 
 ## 6. systemd: arranque, fallos y logs
 
-Instala el filtro dedicado de puerto 8000 antes de iniciar la app. `firewall.nft` reemplaza atómicamente **solo** `table inet cookie_jar`; no vacía el ruleset ni toca cadenas de Tailscale, SSH u otros puertos. Permite Caddy `10.0.2.4` y tráfico local; rechaza otros orígenes a 8000. Revisa esa IP si cambia Caddy. No habilites un servicio nftables genérico que cargue un `flush ruleset` sobre las reglas existentes.
+Instala el filtro dedicado de puertos 8000/8080 antes de iniciar la app o Sockudo.
+`firewall.nft` reemplaza atómicamente **solo** `table inet cookie_jar`; no vacía el ruleset
+ni toca cadenas de Tailscale, SSH u otros puertos. Permite Caddy `10.0.2.4` y tráfico
+local; rechaza otros orígenes a ambos puertos (también IPv6). Revisa esa IP si cambia
+Caddy. No habilites un servicio nftables genérico que cargue un `flush ruleset`.
+
+Los orígenes `current/deploy/...` siguientes presuponen el paquete manual del paso 3.
+Si `current` procede de auto-deploy, **no contiene `deploy/` deliberadamente**: usa
+como origen el directorio de aprovisionamiento/checkout revisado por el administrador,
+con instalador, licencia y unidades vecinos. No amplíes la allowlist ni ejecutes
+archivos privilegiados de un upload CI para obtenerlos.
 
 ```sh
 sudo install -o root -g root -m 0644 /srv/cookie-jar/current/deploy/firewall.nft /etc/cookie-jar/firewall.nft
 sudo nft --check -f /etc/cookie-jar/firewall.nft
 sudo install -o root -g root -m 0644 /srv/cookie-jar/current/deploy/cookie-jar.service /srv/cookie-jar/current/deploy/cookie-jar-firewall.service /etc/systemd/system/
-sudo systemd-analyze verify /etc/systemd/system/cookie-jar.service /etc/systemd/system/cookie-jar-firewall.service
+# Solo desde fuentes/paquete revisados por el administrador, nunca desde un tar no revisado:
+sudo bash /srv/cookie-jar/current/deploy/install-sockudo
+sudo systemd-analyze verify /etc/systemd/system/cookie-jar.service /etc/systemd/system/cookie-jar-firewall.service /etc/systemd/system/cookie-jar-sockudo.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now cookie-jar
 sudo systemctl status cookie-jar --no-pager
@@ -232,6 +244,97 @@ sudo systemctl restart cookie-jar
 sudo systemctl stop cookie-jar
 sudo systemctl start cookie-jar
 ```
+
+### Sockudo: instalación fijada y activación separada
+
+`deploy/install-sockudo` instala **Sockudo 5.3.0 Linux amd64 GNU** desde el release
+oficial `sockudo/sockudo`, sin `curl | sh`, compiladores ni `latest`. Verifica SHA256
+del tar (`cf815ea065659b352f09532a8e4049cda19089202a8ff7ae996558d7d965e9e5`)
+y del ELF extraído (`c2d1f34d26db614ca98047b36d88a81b17915991d1d2ef0963f6070503c86ac4`)
+antes de ejecutarlo. Los pins están en el script revisable; no se confía únicamente
+en un checksum descargado junto al artefacto. No es una firma independiente del autor.
+Requiere HTTPS saliente a GitHub y sus hosts de assets en la primera instalación.
+
+Instala archivos root:root 0755 en `/usr/local/lib/sockudo/5.3.0/sockudo`, con licencia
+MIT 0644, y cambia atómicamente `/usr/local/bin/sockudo`. Repetir comprueba los bytes
+instalados sin descargar de nuevo; una copia alterada falla, no se sobreescribe a ciegas.
+Un checksum/descarga/biblioteca ausente no cambia el enlace activo ni las unidades.
+Comprueba bibliotecas con `ldd` y ejecución `--version` como `www-data:www-data`.
+El GNU oficial necesita libssl.so.3, libcrypto.so.3, libz.so.1 y libzstd.so.1, además
+de libc/libm/libgcc; los paquetes Debian 13 del paso 2 los suministran. No se ha
+probado Debian 12, Alpine, ARM ni la CPU de la VM con este nuevo ejecutable.
+
+El instalador copia las unidades app/Sockudo y hace `daemon-reload`; **no habilita,
+inicia ni reinicia servicios** y no modifica `.env`, datos ni el firewall activo.
+No es una transacción sobre toda la configuración del host: si falla al copiar una
+unidad, corregir permisos/disco y repetir antes de activar. El tar contiene el instalador
+y licencia, no el ELF de Sockudo. Auto-deploy no ejecuta instaladores/unidades del tar;
+el administrador debe aprovisionar esta revisión por separado antes del primer deploy.
+
+El launcher usa `/usr/local/bin/sockudo` por defecto, también desde comandos Laravel;
+`SOCKUDO_BINARY` permite solo ruta absoluta. No depende del PATH ni de `/root`.
+`cookie-jar sockudo:start` carga el mismo `.env` que HTTP desde cwd, copia solo las
+variables necesarias al hijo y hace `exec`: systemd supervisa directamente Sockudo.
+No hay shell que interprete el `.env`, secreto en argumentos, segunda copia de
+credenciales ni `EnvironmentFile` con sintaxis distinta. Cambia cwd a `/` después de
+cargar Laravel para evitar el descubrimiento de `config/config.*` de la release;
+no crees `/config/config.toml` ni `/config/config.json` en este host.
+`LimitCORE=0` evita coredumps del proceso con secretos. No uses `set -x`, `ps e`,
+`/proc/*/environ` ni dumps de configuración en diagnósticos compartidos. Root y otros
+procesos del mismo UID pueden leer su entorno: no hay aislamiento de secretos entre
+servicios `www-data`.
+
+Por defecto `BROADCAST_CONNECTION=discard` conserva HTTP sin sockets y el comando
+termina correctamente sin lanzar Sockudo. Para habilitar live **solo junto al binario
+nuevo**, genera credenciales distintas de los dummy locales, guárdalas con `sudoedit`
+en `/etc/cookie-jar/app.env` (root:www-data 0640) y revisa estos valores:
+
+```dotenv
+BROADCAST_CONNECTION=reverb
+REVERB_APP_ID=<ID_NUEVO>
+REVERB_APP_KEY=<CLAVE_PUBLICA_ALEATORIA>
+REVERB_APP_SECRET=<SECRETO_ALEATORIO_LARGO>
+REVERB_HOST=10.0.2.167
+REVERB_PORT=8080
+REVERB_SCHEME=http
+SOCKUDO_BINARY=/usr/local/bin/sockudo
+SOCKUDO_HOST=10.0.2.167
+SOCKUDO_PORT=8080
+SOCKUDO_PUBLIC_HOST=cookie-jar.jglz.io
+SOCKUDO_PUBLIC_PORT=443
+SOCKUDO_PUBLIC_TLS=true
+SOCKUDO_ALLOW_MEMORY_DRIVERS=true
+```
+
+**Decisión explícita pendiente:** fuera de `APP_ENV=local`, el launcher falla sin
+`SOCKUDO_ALLOW_MEMORY_DRIVERS=true`. Este opt-in reconoce backends memory/local de
+un único nodo; pasa `ENVIRONMENT=production` a Sockudo, no simula desarrollo. El
+release oficial exige además `PUSH_ALLOW_MEMORY_DRIVERS=true` aunque esta app no
+use push móvil; el launcher lo establece únicamente después del guard. Upstream
+advierte que esos drivers son para desarrollo/pruebas. No implica entrega durable,
+HA, push móvil ni una configuración de producción general recomendada. Si ese
+riesgo no es aceptable, mantener `discard` y diseñar backends persistentes antes de
+activar. Reiniciar pierde sockets/rate limits/colas en memoria, nunca SQLite/fotos.
+
+Con firewall y Caddy revisados, durante una ventana autorizada:
+
+```sh
+sudo systemctl restart cookie-jar-firewall
+sudo systemctl enable cookie-jar-sockudo
+sudo systemctl restart cookie-jar
+sudo systemctl is-active cookie-jar cookie-jar-sockudo
+sudo journalctl -u cookie-jar-sockudo -n 50 --no-pager
+```
+
+`Wants` inicia Sockudo con HTTP, `PartOf` lo detiene/reinicia al detener/reiniciar
+la app; `Before` ordena procesos, **no espera disponibilidad de sockets**. Un fallo
+de Sockudo no detiene HTTP. Cada unidad reinicia sus propios fallos y limita bucles.
+El helper de auto-deploy exige además Sockudo activo si su unidad está habilitada;
+esto no prueba el handshake WSS ni la publicación/autorización de eventos.
+
+Para volver a HTTP sin live: poner `BROADCAST_CONNECTION=discard`, deshabilitar
+`cookie-jar-sockudo` y reiniciar `cookie-jar`. `Wants` sigue invocando el launcher,
+que termina sin abrir un listener. No cambies permisos/autorización de fotos.
 
 ### Limpieza manual entre pruebas
 
@@ -261,7 +364,12 @@ Añade a tu Caddyfile existente, no lo sustituyas entero:
 ```caddyfile
 cookie-jar.jglz.io {
     encode zstd gzip
-    reverse_proxy 10.0.2.167:8000
+    handle /app/* {
+        reverse_proxy 10.0.2.167:8080
+    }
+    handle {
+        reverse_proxy 10.0.2.167:8000
+    }
 }
 ```
 
@@ -271,6 +379,17 @@ sudo systemctl reload caddy
 ```
 
 Caddy preserva el Host del upstream HTTP y genera `X-Forwarded-For`, `X-Forwarded-Proto` y `X-Forwarded-Host`; no necesitas reescribirlos manualmente. Si hay otro proxy/CDN delante, configura sus rangos confiables en Caddy siguiendo su documentación y verifica la IP real; no confíes en encabezados arbitrarios. Recomendación: para la presentación, evita otra caché/CDN y empieza con esta configuración mínima. No habilites reintentos de POST que puedan duplicar subidas.
+
+El matcher `/app/*` conserva la ruta y admite upgrades WebSocket automáticamente;
+no uses `handle_path` que quite el prefijo. **No publiques `/apps/*`**, API firmada
+de eventos, ni health/métricas/admin de Sockudo. `/broadcasting/auth`, subidas y
+`/photos/*` siguen en Laravel con sesión/CSRF/propietario. El Origin permitido por
+Sockudo es el `APP_URL` exacto (scheme/host/puerto, sin subruta); usa el mismo origen
+HTTPS/WSS para el navegador. La key es pública, el secret no se comparte en props.
+No añadas `*` para resolver fallos de Origin. Una capa CDN debe permitir WebSocket
+y no cachear auth/fotos. Como Caddy está en otro equipo, loopback:8080 no sirve:
+los valores de arriba usan LAN y firewall limitado a Caddy. Si no confías en esa LAN,
+elige Tailscale o TLS interno verificado antes de activar, no abras 8080 a Internet.
 
 **Assets e imágenes:** Laravel Rust sirve `public/build/assets/...` desde `public`, carga el manifest y renderiza `resources/views/app.html`. Todas las rutas se envían al mismo upstream. Una imagen usa URL `/photos/42`; su ruta interna puede ser `shared/storage/app/private/jars/cookies/1/<aleatorio>.jpg`. La ruta verifica sesión y `user_id` y luego transmite el archivo. **No uses `root`/`file_server` para `storage`, alias a fotos o `storage:link`**: saltarían la autorización. El mount local del framework es privado y requiere firma; la galería no depende de él. No pongas una caché pública delante de `/photos`, `/dashboard`, `/login` o respuestas con cookies. Si añades un límite de cuerpo en Caddy, debe permitir al menos 11 MiB por petición; Laravel acepta 16 MiB de formulario y valida 10 MiB de imagen.
 
@@ -289,6 +408,15 @@ Espera `/up` 200; `/login` 200; dashboard y fotos sin sesión redirigen a `/logi
 
 Si ves 419, comprueba dominio/HTTPS, cookies seguras y `TRUSTED_PROXIES`; no desactives CSRF. Un 502 de Caddy suele requerir revisar `systemctl status`, puerto, IP y firewall. Un 500 por assets requiere comprobar `public/build/manifest.json`, vista raíz, `APP_BASE_PATH` y permisos. En producción el manifest/vista se cachean al arrancar: reinicia después de cambiarlos.
 
+Con live habilitado, verifica también dos sesiones/pestañas del mismo propietario:
+una subida HTTP 200 actualiza la otra por WSS y recarga parcial `photos`, sin bytes
+de imagen en eventos ni tarjetas duplicadas. Otra cuenta y un anónimo no autorizan
+ese canal ni descargan la foto. Detener solo Sockudo debe dejar subir/descargar por
+HTTP; al arrancarlo las pestañas se reconcilian desde SQLite. Verifica `/apps/*`
+inaccesible públicamente y un Origin ajeno rechazado. Ningún `/up` o servicio
+`active` sustituye esta prueba. La revocación de sockets de dispositivos remotos
+no es inmediata; ver límites del [PoC](SOCKUDO_POC.md).
+
 ## 9. Actualizar sin perder SQLite ni fotos
 
 1. Compila y prueba un paquete nuevo, verifica su checksum y extrae en otro `releases/<RELEASE_NUEVA>` como en el paso 3. Crea los mismos enlaces `storage` y `.env` en la nueva release. No cambies los datos persistentes ni vuelvas a instalar el `.env.example` sobre la configuración real.
@@ -306,6 +434,25 @@ sudo journalctl -u cookie-jar -n 50 --no-pager
 ```
 
 Repite las comprobaciones HTTP y de fotos. Conserva la release anterior hasta validar. Volver el symlink solo revierte código/assets, **no** la base ni una migración incompatible; no ejecutes una restauración sin decidir qué datos se perderían. SQLite/fotos permanecen en `shared/storage` aunque cambies `current`.
+
+La unidad `PartOf` detiene también Sockudo durante la pausa y `Wants` lo vuelve a
+arrancar desde la release nueva. Aprovisiona unidades/firewall/helper revisados antes
+del primer update live: auto-deploy descarta esos archivos del tar deliberadamente.
+Actualizar la app **no** actualiza Sockudo: para cambiarlo revisa versión, dos hashes,
+licencia, dependencias y guard/config de upstream en `install-sockudo`, conserva la
+versión anterior y ejecuta el instalador revisado con ambos servicios detenidos.
+El enlace estable solo cambia procesos futuros. Prueba de nuevo auth, publish,
+reconexión y outage antes de retirar el ejecutable previo; nunca borres versiones
+ni backups automáticamente. El `.env` compartido no retrocede con `current`.
+
+Para rollback del servidor, detener ambos servicios y cambiar atómicamente
+`/usr/local/bin/sockudo` al ejecutable anterior verificado; no volver a ejecutar el
+instalador nuevo, que seleccionaría su pin. Restituir configuración compatible y
+arrancar/verificar. Para volver a una app **anterior al PoC**, además detener y
+deshabilitar Sockudo y restaurar la unidad app anterior sin `Wants=...sockudo`, con
+`daemon-reload`: ese binario no conoce `sockudo:start`. Un fallo post-migración del
+helper deja ambos servicios detenidos y requiere decidir compatibilidad/restauración;
+no debe arrancarse automáticamente un binario viejo contra una SQLite incompatible.
 
 ## 10. Snapshooter Agent y respaldos coherentes
 

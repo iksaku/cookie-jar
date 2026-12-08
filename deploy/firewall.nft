@@ -3,7 +3,7 @@ destroy table inet cookie_jar
 table inet cookie_jar {
     chain input {
         type filter hook input priority -10; policy accept;
-        iifname != "lo" ip saddr 10.0.2.4 tcp dport 8000 counter accept
-        iifname != "lo" tcp dport 8000 counter reject with tcp reset
+        iifname != "lo" ip saddr 10.0.2.4 tcp dport { 8000, 8080 } counter accept
+        iifname != "lo" tcp dport { 8000, 8080 } counter reject with tcp reset
     }
 }

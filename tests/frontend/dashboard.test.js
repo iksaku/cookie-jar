@@ -118,9 +118,13 @@ describe("gallery uploads", () => {
                 .find('[aria-label="Galería de galletas"]')
                 .attributes("aria-busy"),
         ).toBe("true");
+        // A live reload can beat both upload responses, including an event from another tab.
+        await wrapper.setProps({ photos: [photo(21), photo(20), photo(19), old] });
+        expect(wrapper.findAll(".photo")).toHaveLength(4);
+        expect(wrapper.find(".count").text()).toBe("1");
         saved(requests[1], photo(20)); // Blue finishes before red.
         await flushPromises();
-        await wrapper.setProps({ photos: [photo(20), old] });
+        await wrapper.setProps({ photos: [photo(21), photo(20), photo(19), old] });
         expect(wrapper.findAll('[data-photo-id="20"]')).toHaveLength(1);
         expect(names(wrapper)).toEqual(["red.png", "blue.png", "green.png"]);
         expect(requests.every((request) => !request.signal.aborted)).toBe(true);
@@ -142,7 +146,7 @@ describe("gallery uploads", () => {
             wrapper
                 .findAll("[data-photo-id]")
                 .map((card) => card.attributes("data-photo-id")),
-        ).toEqual(["21", "20", "3"]);
+        ).toEqual(["21", "20", "19", "3"]);
         expect(
             wrapper
                 .find('[aria-label="Galería de galletas"]')
@@ -160,7 +164,7 @@ describe("gallery uploads", () => {
         saved(requests[3], photo(23));
         await flushPromises();
         await wrapper.setProps({
-            photos: [photo(23), photo(22), photo(21), photo(20), old],
+            photos: [photo(23), photo(22), photo(21), photo(20), photo(19), old],
         });
         expect(names(wrapper)).toEqual([
             "yellow.png",
@@ -169,9 +173,9 @@ describe("gallery uploads", () => {
             "blue.png",
             "green.png",
         ]);
-        expect(wrapper.findAll(".photo")).toHaveLength(6);
+        expect(wrapper.findAll(".photo")).toHaveLength(7);
         await wrapper.find(".failed button").trigger("click");
-        expect(wrapper.findAll(".photo")).toHaveLength(5);
+        expect(wrapper.findAll(".photo")).toHaveLength(6);
     });
 
     it("shows drop feedback and independent session errors without discarding other files", async () => {

@@ -7,24 +7,39 @@ use serde_json::{Value, json};
 
 use crate::models::{Jar, JarImage, User};
 
+#[derive(laravel::event::Event)]
+#[event(broadcast(private = "users.{user_id}.photos", immediately))]
+pub struct PhotoSaved {
+    pub(crate) user_id: i64,
+}
+
 fn photo(image: &JarImage) -> Value {
     json!({ "id": image.id, "url": format!("/photos/{}", image.id), "created_at": image.created_at })
 }
 
 #[laravel::auth::page(home)]
 pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
-    let photos: Vec<Value> = JarImage::query()
-        .filter(JarImage::user_id.eq(user.id))
-        .order_by(JarImage::created_at.desc())
-        .order_by(JarImage::id.desc())
-        .get()
-        .await?
-        .iter()
-        .map(photo)
-        .collect();
+    let user_id = user.id;
+    let photos = inertia::lazy(async move || {
+        let photos: Vec<Value> = JarImage::query()
+            .filter(JarImage::user_id.eq(user_id))
+            .order_by(JarImage::created_at.desc())
+            .order_by(JarImage::id.desc())
+            .get()
+            .await?
+            .iter()
+            .map(photo)
+            .collect();
+        Ok::<_, laravel::Error>(photos)
+    });
+    let photos = if laravel::config().broadcasting.default == "reverb" {
+        photos.live(inertia::on(&PhotoSaved { user_id })?)
+    } else {
+        photos
+    };
     Ok(inertia::render(
         "Dashboard",
-        props! { photos, name => &user.name },
+        props! { photos => photos, name => &user.name, photoChannel => format!("users.{user_id}.photos") },
     ))
 }
 
@@ -56,7 +71,20 @@ pub async fn store(user: Authenticated<User>, form: Valid<Upload>) -> laravel::R
     })
     .await;
     match image {
-        Ok(image) => Ok(Json(photo(&image))),
+        Ok(image) => {
+            // A missed notification must not turn a persisted photo into a failed upload.
+            let notification =
+                laravel::broadcast::event(PhotoSaved { user_id: user.id }).to_others();
+            if !matches!(
+                tokio::time::timeout(std::time::Duration::from_secs(1), notification).await,
+                Ok(Ok(()))
+            ) {
+                eprintln!(
+                    "PhotoSaved notification unavailable; reconnect will reconcile the gallery."
+                );
+            }
+            Ok(Json(photo(&image)))
+        }
         Err(error) => {
             // Do not leave an untracked object if the database write fails.
             storage::disk(&disk)?.delete(&path).await?;

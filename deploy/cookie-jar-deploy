@@ -120,6 +120,10 @@ snapshot() {
 
 health() {
     local base asset
+    # Only opted-in live installations require the separate process for deployment health.
+    if systemctl is-enabled --quiet cookie-jar-sockudo; then
+        systemctl is-active --quiet cookie-jar-sockudo || return
+    fi
     for base in "$health_url" "$public"; do
         fetch "$base/up" "$stage/response" app || return
         fetch "$base/login" "$stage/response" app || return

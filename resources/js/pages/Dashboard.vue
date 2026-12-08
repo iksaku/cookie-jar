@@ -1,18 +1,26 @@
 <script setup>
-import { computed, ref } from "vue";
+import { computed, inject, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { Head, router } from "@inertiajs/vue3";
 import UploadCard from "../components/UploadCard.vue";
 
 const props = defineProps({
     photos: { type: Array, default: () => [] },
     name: String,
+    photoChannel: String,
 });
+const echo = inject("echo", null);
 const picker = ref(null);
 const uploads = ref([]);
 const dragging = ref(0);
+const busy = computed(() => uploads.value.some((upload) => upload.busy));
+const visiblePhotos = ref(props.photos);
+// Defer incoming lists until every local response is known, including other tabs' events.
+watch([() => props.photos, busy], ([photos, pending]) => {
+    if (!pending) visiblePhotos.value = photos;
+});
 const ordered = computed(() => {
     const uploaded = new Set(uploads.value.map((upload) => upload.photo?.id));
-    return props.photos
+    return visiblePhotos.value
         .filter((photo) => !uploaded.has(photo.id))
         .toSorted(
             (a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id,
@@ -23,6 +31,35 @@ const count = computed(
         ordered.value.length +
         uploads.value.filter((upload) => upload.photo).length,
 );
+
+function loggedOut(event) {
+    if (event.key !== "cookie-jar:logout") return;
+    if (echo) echo().disconnect();
+    window.location.assign("/login");
+}
+
+function logout() {
+    router.post("/logout", {}, {
+        onSuccess() {
+            localStorage.setItem("cookie-jar:logout", crypto.randomUUID());
+        },
+    });
+}
+
+onMounted(() => {
+    window.addEventListener("storage", loggedOut);
+    if (echo) {
+        // Reconcile after authorization, including uploads missed before the first connection.
+        echo().private(props.photoChannel).subscribed(() => {
+            router.reload({ only: ["photos"] });
+        });
+        echo().connector.pusher.connect();
+    }
+});
+onBeforeUnmount(() => {
+    window.removeEventListener("storage", loggedOut);
+    if (echo) echo().disconnect();
+});
 
 function uploadFiles(files) {
     const batch = Array.from(files).map((file) => ({
@@ -56,7 +93,7 @@ function drop(event) {
         >
         <nav>
             <span class="greeting">Hola, {{ name }}</span
-            ><button class="text-button" @click="router.post('/logout')">
+            ><button class="text-button" @click="logout">
                 Cerrar sesión ↗
             </button>
         </nav>

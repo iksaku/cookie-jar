@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Run only from reviewed deployment sources, never automatically from an uploaded tar.
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 022
+
+[[ $EUID == 0 && $# == 0 ]] || { echo 'Run as root without arguments.' >&2; exit 1; }
+[[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || { echo 'Requires Linux amd64.' >&2; exit 1; }
+source_dir=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
+version=5.3.0
+digest=cf815ea065659b352f09532a8e4049cda19089202a8ff7ae996558d7d965e9e5
+binary_digest=c2d1f34d26db614ca98047b36d88a81b17915991d1d2ef0963f6070503c86ac4
+destination=/usr/local/lib/sockudo/$version
+link=/usr/local/bin/sockudo
+temporary=''
+
+getent passwd www-data >/dev/null
+getent group www-data >/dev/null
+install -d -o root -g root -m 0755 /usr/local/lib/sockudo /usr/local/bin
+# Serialize repeat provisioning without interfering with the application deploy lock.
+exec 9>/usr/local/lib/sockudo/install.lock
+flock -n 9
+trap 'if [[ -n $temporary ]]; then rm -rf -- "$temporary"; fi; rm -f -- "$link.new"' EXIT
+if [[ ! -e $destination ]]; then
+    temporary=$(mktemp -d /usr/local/lib/sockudo/.install-XXXXXXXX)
+    curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+        --connect-timeout 15 --max-time 180 \
+        "https://github.com/sockudo/sockudo/releases/download/v$version/sockudo-v$version-x86_64-unknown-linux-gnu.tgz" \
+        --output "$temporary/release.tgz"
+    printf '%s  %s\n' "$digest" "$temporary/release.tgz" | sha256sum --check --status
+    tar -xzf "$temporary/release.tgz" -C "$temporary" --no-same-owner --no-same-permissions sockudo
+    printf '%s  %s\n' "$binary_digest" "$temporary/sockudo" | sha256sum --check --status
+    chmod 0755 "$temporary/sockudo"
+    # Do not activate a binary whose dynamic libraries are missing on this host.
+    ldd "$temporary/sockudo" > "$temporary/libraries"
+    if grep -q 'not found' "$temporary/libraries"; then
+        echo 'Missing Sockudo runtime libraries; see docs/DEPLOYMENT.md.' >&2
+        exit 1
+    fi
+    install -d -o root -g root -m 0755 "$temporary/version"
+    install -o root -g root -m 0755 "$temporary/sockudo" "$temporary/version/sockudo"
+    install -o root -g root -m 0644 "$source_dir/sockudo.LICENSE" "$temporary/version/LICENSE"
+    mv -T -- "$temporary/version" "$destination"
+fi
+# Validate even a cached installation; never silently reuse modified versioned bytes.
+printf '%s  %s\n' "$binary_digest" "$destination/sockudo" | sha256sum --check --status
+[[ $(runuser -u www-data -g www-data -- /usr/bin/env -i "$destination/sockudo" --version) == "sockudo $version" ]]
+ln -sfn -- "$destination/sockudo" "$link.new"
+mv -Tf -- "$link.new" "$link"
+install -o root -g root -m 0644 "$source_dir/cookie-jar-sockudo.service" "$source_dir/cookie-jar.service" /etc/systemd/system/
+systemctl daemon-reload
+echo "Installed Sockudo $version and units; services have NOT been started or enabled."

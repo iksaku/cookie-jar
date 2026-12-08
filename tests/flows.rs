@@ -4,6 +4,64 @@ use laravel::model::create;
 use laravel::storage;
 use laravel::testing::prelude::*;
 
+#[test]
+fn sockudo_launcher_guards_production_and_passes_only_socket_configuration() {
+    let command = |allow: bool, connection: &str| {
+        let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_cookie-jar"));
+        command
+            .arg("sockudo:start")
+            .current_dir("/")
+            .env_clear()
+            .envs([
+                ("APP_ENV", "production"),
+                ("APP_BASE_PATH", env!("CARGO_MANIFEST_DIR")),
+                ("APP_URL", "https://gallery.example.test"),
+                ("BROADCAST_CONNECTION", connection),
+                (
+                    "SOCKUDO_ALLOW_MEMORY_DRIVERS",
+                    if allow { "true" } else { "false" },
+                ),
+                ("SOCKUDO_BINARY", "/usr/bin/env"),
+                ("SOCKUDO_HOST", "127.0.0.1"),
+                ("SOCKUDO_PORT", "18081"),
+                ("REVERB_APP_ID", "fixture-id"),
+                ("REVERB_APP_KEY", "fixture-key"),
+                ("REVERB_APP_SECRET", "fixture-secret"),
+                ("UNRELATED_SECRET", "must-not-reach-child"),
+            ]);
+        command.output().unwrap()
+    };
+    let denied = command(false, "reverb");
+    assert!(!denied.status.success());
+    let denied_output = String::from_utf8_lossy(&denied.stdout).to_string()
+        + &String::from_utf8_lossy(&denied.stderr);
+    assert!(denied_output.contains("SOCKUDO_ALLOW_MEMORY_DRIVERS"));
+    assert!(!denied_output.contains("fixture-secret"));
+    let disabled = command(false, "discard");
+    assert!(disabled.status.success());
+    assert!(!String::from_utf8_lossy(&disabled.stdout).contains("SOCKUDO_DEFAULT_APP_SECRET="));
+    let allowed = command(true, "reverb");
+    assert!(allowed.status.success());
+    let output = String::from_utf8(allowed.stdout).unwrap();
+    let environment: std::collections::BTreeMap<_, _> = output
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .collect();
+    assert_eq!(environment.get("ENVIRONMENT"), Some(&"production"));
+    assert_eq!(environment.get("PUSH_ALLOW_MEMORY_DRIVERS"), Some(&"true"));
+    assert_eq!(
+        environment.get("SOCKUDO_DEFAULT_APP_SECRET"),
+        Some(&"fixture-secret")
+    );
+    assert_eq!(
+        environment.get("SOCKUDO_DEFAULT_APP_ALLOWED_ORIGINS"),
+        Some(&"https://gallery.example.test")
+    );
+    assert_eq!(environment.get("PORT"), Some(&"18081"));
+    assert!(!environment.contains_key("UNRELATED_SECRET"));
+    assert!(!environment.contains_key("APP_BASE_PATH"));
+}
+
 #[laravel::test]
 async fn login_logout_and_private_routes(app: Application) -> laravel::Result<()> {
     app.get("/dashboard").await.assert_redirect_to("/login");
@@ -43,18 +101,29 @@ async fn upload_list_and_download_are_owned_and_newest_first(
     app: Application,
 ) -> laravel::Result<()> {
     let disk = storage::fake("local")?;
+    let broadcasts = laravel::broadcast::fake();
     let user = User::factory().create().await?;
     let other = User::factory().create().await?;
     app.post("/photos").json(json!({})).await.assert_status(401);
     let first = app
         .post("/photos")
         .acting_as(&user)
+        .header("X-Socket-ID", "123.456")
         .attach("photo", Attachment::from_path("tests/fixtures/cookie.png"))
         .await;
     first.assert_ok();
     let id = first.json()["id"].as_i64().unwrap();
     let image = JarImage::find_or_fail(id).await?;
     assert_eq!(image.user_id, Some(user.id));
+    let events = broadcasts.broadcast_named("PhotoSaved");
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].channels,
+        [format!("private-users.{}.photos", user.id)]
+    );
+    assert_eq!(events[0].payload, json!({}));
+    assert_eq!(events[0].socket.as_deref(), Some("123.456"));
+    assert!(!events[0].queued);
     assert_eq!(image.disk, "local");
     disk.assert_exists(&image.path).await;
     app.get(format!("/photos/{id}"))
@@ -146,5 +215,53 @@ async fn legacy_schema_names_and_foreign_keys_remain_usable(
     })
     .await?;
     assert_eq!(image.user_id, None);
+    Ok(())
+}
+
+fn realtime_app() -> Application {
+    app::testing::configure()
+        .with_envs([
+            ("BROADCAST_CONNECTION", "reverb"),
+            ("REVERB_APP_ID", "local-poc"),
+            ("REVERB_APP_KEY", "local-poc-key"),
+            ("REVERB_APP_SECRET", "local-poc-secret"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = realtime_app)]
+async fn private_photo_subscriptions_require_the_owner(app: Application) -> laravel::Result<()> {
+    let owner = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let channel = format!("private-users.{}.photos", owner.id);
+    let request = json!({ "socket_id": "123.456", "channel_name": channel });
+    app.post("/broadcasting/auth")
+        .json(&request)
+        .await
+        .assert_status(403);
+    app.post("/broadcasting/auth")
+        .acting_as(&other)
+        .json(&request)
+        .await
+        .assert_status(403);
+    let allowed = app
+        .post("/broadcasting/auth")
+        .acting_as(&owner)
+        .json(&request)
+        .await;
+    allowed.assert_ok();
+    assert!(
+        allowed.json()["auth"]
+            .as_str()
+            .unwrap()
+            .starts_with("local-poc-key:")
+    );
+    app.get("/dashboard")
+        .acting_as(&owner)
+        .await
+        .assert_ok()
+        .assert_dont_see("local-poc-secret")
+        .assert_inertia()
+        .equals("realtime.key", "local-poc-key");
     Ok(())
 }

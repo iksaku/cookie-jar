@@ -5,6 +5,15 @@ use laravel::auth::{Authenticate, RedirectIfAuthenticated};
 use laravel::inertia;
 use laravel::prelude::*;
 
+pub fn channels(channels: &mut laravel::broadcast::Channels) {
+    channels.private(
+        "users.{owner}.photos",
+        async |Params(owner): Params<i64>, user: Authenticated<crate::models::User>| {
+            owner == user.id
+        },
+    );
+}
+
 pub fn routes(route: &mut Router) {
     route.get("/", async || Redirect::to("/dashboard"));
     route.middleware(RedirectIfAuthenticated).group(|route| {
@@ -25,6 +34,26 @@ pub struct HandleInertiaRequests {
 }
 
 impl inertia::Middleware for HandleInertiaRequests {
+    async fn share(&self, _request: &Request) -> laravel::Result<inertia::Props> {
+        use laravel::config::broadcasting::ConnectionConfig;
+        let config = laravel::config();
+        let realtime = if config.broadcasting.default == "reverb" {
+            let sockudo = config.section::<crate::config::Sockudo>();
+            match &config.broadcasting.connections["reverb"] {
+                ConnectionConfig::Reverb(connection) => serde_json::json!({
+                    "key": connection.key,
+                    "host": sockudo.public_host,
+                    "port": sockudo.public_port,
+                    "tls": sockudo.public_tls,
+                }),
+                _ => serde_json::Value::Null,
+            }
+        } else {
+            serde_json::Value::Null
+        };
+        Ok(inertia::props! { realtime })
+    }
+
     fn configure(&self, config: inertia::Config) -> inertia::Config {
         config
             .encrypt_history(true)
