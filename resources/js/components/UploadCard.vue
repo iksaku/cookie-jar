@@ -1,9 +1,10 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useHttp } from "@inertiajs/vue3";
+import DeletePhoto from "./DeletePhoto.vue";
 
 const props = defineProps({ upload: Object });
-const emit = defineEmits(["saved", "settled", "dismiss"]);
+const emit = defineEmits(["saved", "settled", "dismiss", "deleted"]);
 // One Inertia HTTP form per file: no router visits, shared cancellation, or stale page responses.
 const form = useHttp({ photo: props.upload.file });
 const preview = URL.createObjectURL(props.upload.file);
@@ -127,5 +128,6 @@ onBeforeUnmount(() => {
         <div v-else class="photo-caption">
             <span>Recién guardada</span><span aria-hidden="true">✓</span>
         </div>
+        <DeletePhoto v-if="upload.photo" :photo="upload.photo" @deleted="emit('deleted', $event)" />
     </article>
 </template>

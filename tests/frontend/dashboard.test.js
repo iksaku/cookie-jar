@@ -8,7 +8,7 @@ import Dashboard from "../../resources/js/pages/Dashboard.vue";
 vi.mock("@inertiajs/vue3", async (original) => ({
     ...(await original()),
     Head: { template: "<span />" },
-    router: { post: vi.fn() },
+    router: { post: vi.fn(), reload: vi.fn() },
 }));
 const wrappers = [];
 let requests;
@@ -44,6 +44,8 @@ beforeEach(() => {
     requests = [];
     URL.createObjectURL = vi.fn((file) => `blob:${file.name}`);
     URL.revokeObjectURL = vi.fn();
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
     http.setClient({
         request(config) {
             return new Promise((resolve, reject) =>
@@ -55,6 +57,52 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()));
 
 describe("gallery uploads", () => {
+    it("confirms deletion, keeps failures retryable, and removes saved uploads on live updates", async () => {
+        const wrapper = render([photo(3), photo(4)]);
+        const card = wrapper.find('[data-photo-id="4"]');
+        await card.find(".delete-photo").trigger("click");
+        expect(card.find("dialog").element.open).toBe(true);
+        await card.find(".delete-actions .text-button").trigger("click");
+        expect(requests).toHaveLength(0);
+        expect(wrapper.find(".count").text()).toBe("2");
+        await card.find(".delete-photo").trigger("click");
+        await card.find(".delete-actions .primary").trigger("click");
+        expect(requests[0]).toMatchObject({ method: "delete", url: "/photos/4" });
+        expect(card.find(".delete-actions .primary").element.disabled).toBe(true);
+        failed(requests[0], 500);
+        await flushPromises();
+        expect(card.find('[role="alert"]').text()).toContain("No se pudo confirmar");
+        expect(wrapper.find(".count").text()).toBe("2");
+        await card.find(".delete-actions .primary").trigger("click");
+        saved(requests[1], { id: 4 });
+        await flushPromises();
+        expect(wrapper.find('[data-photo-id="4"]').exists()).toBe(false);
+        expect(wrapper.find(".count").text()).toBe("1");
+        expect(wrapper.find('[role="status"]').text()).toContain("Foto eliminada");
+        await wrapper.setProps({ photos: [photo(4), photo(3)] });
+        expect(wrapper.find('[data-photo-id="4"]').exists()).toBe(false);
+
+        await drop(wrapper, [file("new.png")]);
+        saved(requests[2], photo(8));
+        await flushPromises();
+        await wrapper.setProps({ photos: [photo(8), photo(3)] });
+        expect(wrapper.findAll('[data-photo-id="8"]')).toHaveLength(1);
+        // A deletion in another tab must also remove a card uploaded in this tab.
+        await wrapper.setProps({ photos: [photo(3)] });
+        expect(wrapper.find('[data-photo-id="8"]').exists()).toBe(false);
+        expect(wrapper.find(".count").text()).toBe("1");
+        await wrapper.find(".delete-photo").trigger("click");
+        await wrapper.find(".delete-actions .primary").trigger("click");
+        failed(requests[3], 419);
+        await flushPromises();
+        expect(wrapper.find('[role="alert"]').text()).toContain("Tu sesión terminó");
+        expect(wrapper.find(".count").text()).toBe("1");
+        await wrapper.find(".delete-actions .primary").trigger("click");
+        failed(requests[4], 404);
+        await flushPromises();
+        expect(wrapper.find(".empty-state").exists()).toBe(true);
+    });
+
     it("preserves each selected card through out-of-order success, saving, validation errors, new batches and refreshed props", async () => {
         const old = photo(3);
         const wrapper = render([old]);

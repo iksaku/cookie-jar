@@ -24,6 +24,7 @@ pub fn routes(route: &mut Router) {
         route.get("/dashboard", photos::index);
         route.post("/photos", photos::store);
         route.get("/photos/{id}", photos::show);
+        route.delete("/photos/{id}", photos::destroy);
         route.post("/logout", auth::destroy);
     });
     route.fallback(async || laravel::abort(404));

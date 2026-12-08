@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { Head, router } from "@inertiajs/vue3";
 import UploadCard from "../components/UploadCard.vue";
+import DeletePhoto from "../components/DeletePhoto.vue";
 
 const props = defineProps({
     photos: { type: Array, default: () => [] },
@@ -14,10 +15,27 @@ const uploads = ref([]);
 const dragging = ref(0);
 const busy = computed(() => uploads.value.some((upload) => upload.busy));
 const visiblePhotos = ref(props.photos);
+const deletedIds = new Set();
+const notice = ref("");
 // Defer incoming lists until every local response is known, including other tabs' events.
 watch([() => props.photos, busy], ([photos, pending]) => {
-    if (!pending) visiblePhotos.value = photos;
+    if (!pending) visiblePhotos.value = photos.filter((photo) => !deletedIds.has(photo.id));
 });
+watch(() => props.photos, (photos) => {
+    if (busy.value) return;
+    const ids = new Set(photos.map((photo) => photo.id));
+    uploads.value = uploads.value.filter((upload) => !upload.photo || ids.has(upload.photo.id));
+});
+watch(busy, (pending) => {
+    if (!pending) router.reload({ only: ["photos"] });
+});
+
+function deleted(id) {
+    deletedIds.add(id);
+    visiblePhotos.value = visiblePhotos.value.filter((photo) => photo.id !== id);
+    uploads.value = uploads.value.filter((upload) => upload.photo?.id !== id);
+    notice.value = "Foto eliminada de tu colección.";
+}
 const ordered = computed(() => {
     const uploaded = new Set(uploads.value.map((upload) => upload.photo?.id));
     return visiblePhotos.value
@@ -143,6 +161,7 @@ function drop(event) {
                 >MI COLECCIÓN <span class="count">{{ count }}</span></span
             ><span>Más recientes primero ↓</span>
         </div>
+        <p v-if="notice" class="gallery-notice" role="status">{{ notice }}</p>
         <section
             class="gallery"
             :class="{ dragging }"
@@ -170,6 +189,7 @@ function drop(event) {
                     @saved="upload.photo = $event"
                     @settled="upload.busy = false"
                     @dismiss="dismiss(upload)"
+                    @deleted="deleted"
                 />
                 <article
                     v-for="photo in ordered"
@@ -186,6 +206,7 @@ function drop(event) {
                         <span>Recién guardada</span
                         ><span aria-hidden="true">↗</span>
                     </div>
+                    <DeletePhoto :photo="photo" @deleted="deleted" />
                 </article>
             </div>
         </section>

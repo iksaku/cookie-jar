@@ -215,6 +215,164 @@ async fn invalid_uploads_do_not_create_records(app: Application) -> laravel::Res
 }
 
 #[laravel::test]
+async fn deleting_a_photo_preserves_other_photos_and_rejects_unsafe_requests(
+    app: Application,
+) -> laravel::Result<()> {
+    let local = storage::fake("local")?;
+    let public = storage::fake("public")?;
+    let broadcasts = laravel::broadcast::fake();
+    let owner = User::factory().create().await?;
+    let other = User::factory().create().await?;
+    let upload = app
+        .post("/photos")
+        .acting_as(&owner)
+        .attach("photo", Attachment::from_path("tests/fixtures/cookie.png"))
+        .await;
+    upload.assert_ok();
+    let id = upload.json()["id"].as_i64().unwrap();
+    let image = JarImage::find_or_fail(id).await?;
+    let legacy = create!(JarImage {
+        jar_id: image.jar_id,
+        user_id: owner.id,
+        path: "jars/cookies/legacy.png",
+        disk: "public"
+    })
+    .await?;
+    public.put(&legacy.path, "legacy bytes").await?;
+    // The same key on a different disk is a separate photo.
+    local.put(&legacy.path, "keep local bytes").await?;
+    let keep = create!(JarImage {
+        jar_id: image.jar_id,
+        user_id: other.id,
+        path: &legacy.path,
+        disk: "local"
+    })
+    .await?;
+    app.delete(format!("/photos/{id}"))
+        .json(json!({}))
+        .await
+        .assert_status(401);
+    app.delete(format!("/photos/{id}"))
+        .acting_as(&other)
+        .await
+        .assert_not_found();
+    app.delete(format!("/photos/{id}"))
+        .acting_as(&owner)
+        .header("Sec-Fetch-Site", "cross-site")
+        .json(json!({}))
+        .await
+        .assert_status(419);
+    local.assert_exists(&image.path).await;
+    app.assert_model_exists(&image).await;
+    app.delete(format!("/photos/{id}"))
+        .acting_as(&owner)
+        .header("X-Socket-ID", "123.456")
+        .await
+        .assert_ok();
+    local.assert_missing(&image.path).await;
+    app.assert_model_missing(&image).await;
+    app.delete(format!("/photos/{id}"))
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
+    app.get(format!("/photos/{id}"))
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
+    let events = broadcasts.broadcast_named("PhotoDeleted");
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].payload, json!({}));
+    assert_eq!(
+        events[0].channels,
+        [format!("private-users.{}.photos", owner.id)]
+    );
+    assert_eq!(events[0].socket.as_deref(), Some("123.456"));
+    app.delete(format!("/photos/{}", legacy.id))
+        .acting_as(&owner)
+        .await
+        .assert_ok();
+    public.assert_missing(&legacy.path).await;
+    assert_eq!(local.get(&keep.path).await?.as_ref(), b"keep local bytes");
+    app.assert_model_exists(&keep).await;
+
+    let foreign_path = format!("jars/cookies/{}/unreferenced.png", other.id);
+    local.put(&foreign_path, "other owner's file").await?;
+    for path in [
+        "../database.sqlite",
+        "jars/cookies/../other.png",
+        "jars//cookies/other.png",
+        foreign_path.as_str(),
+    ] {
+        let unsafe_image = create!(JarImage {
+            jar_id: image.jar_id,
+            user_id: owner.id,
+            path,
+            disk: "local"
+        })
+        .await?;
+        app.delete(format!("/photos/{}", unsafe_image.id))
+            .acting_as(&owner)
+            .await
+            .assert_status(409);
+        app.assert_model_exists(&unsafe_image).await;
+    }
+    let shared = create!(JarImage {
+        jar_id: image.jar_id,
+        user_id: owner.id,
+        path: &keep.path,
+        disk: "local"
+    })
+    .await?;
+    app.delete(format!("/photos/{}", shared.id))
+        .acting_as(&owner)
+        .await
+        .assert_status(409);
+    assert_eq!(local.get(&keep.path).await?.as_ref(), b"keep local bytes");
+    let unclaimed = create!(JarImage {
+        jar_id: image.jar_id,
+        path: "jars/cookies/unclaimed.png",
+        disk: "public"
+    })
+    .await?;
+    app.delete(format!("/photos/{}", unclaimed.id))
+        .acting_as(&owner)
+        .await
+        .assert_not_found();
+
+    let blocked = create!(JarImage {
+        jar_id: image.jar_id,
+        user_id: owner.id,
+        path: "jars/cookies/directory",
+        disk: "local"
+    })
+    .await?;
+    local.make_directory(&blocked.path).await?;
+    app.delete(format!("/photos/{}", blocked.id))
+        .acting_as(&owner)
+        .await
+        .assert_status(500);
+    app.assert_model_exists(&blocked).await;
+    let missing = create!(JarImage {
+        jar_id: image.jar_id,
+        user_id: owner.id,
+        path: "jars/cookies/missing.png",
+        disk: "local"
+    })
+    .await?;
+    app.delete(format!("/photos/{}", missing.id))
+        .acting_as(&owner)
+        .await
+        .assert_ok();
+    app.assert_model_missing(&missing).await;
+    assert_eq!(
+        local.get(&foreign_path).await?.as_ref(),
+        b"other owner's file"
+    );
+    assert_eq!(broadcasts.broadcast_named("PhotoDeleted").len(), 3);
+    Ok(())
+}
+
+#[laravel::test]
 async fn legacy_schema_names_and_foreign_keys_remain_usable(
     _app: Application,
 ) -> laravel::Result<()> {

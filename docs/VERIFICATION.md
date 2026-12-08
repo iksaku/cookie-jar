@@ -515,3 +515,47 @@ En este ensayo se simularon SSH, respuestas de GitHub y health HTTP, `daemon-rel
 y supervisión systemd. Las bibliotecas ya estaban instaladas; la prueba operativa
 cubre con dobles la llamada a apt cuando falta una. No verifica la salida HTTPS
 de la VM, disponibilidad de mirrors, WSS público ni un restore de producción.
+
+## Eliminación individual de fotos · 8 de diciembre de 2026
+
+Implementación Rust/Vue sobre `origin/main` en
+`cf22d79458827ee7570bd12b106b04171a69bbc9`, sin incorporar el ensayo Go.
+No se accedió a producción ni se desplegó. El servidor, SQLite, cuentas y archivos
+de esta comprobación son desechables dentro del orb; Sockudo es el release real
+5.3.0, descargado y contrastado con el checksum del instalador existente.
+
+- Chromium ejercitó el input de subida real, «Eliminar», confirmación, Cancelar,
+  Escape, fallo de almacenamiento y reintento correcto. Cancelar/Escape conservaron
+  las dos filas y sus archivos. El fallo dejó contador 2 y diálogo abierto; el
+  reintento mostró éxito, contador 1 y conservó la foto vecina.
+- Otra pestaña retiró también una tarjeta subida en esa misma pestaña observadora.
+  El contador pasó de 2 a 1 y un marcador JavaScript siguió intacto: no hubo recarga
+  completa. Con Sockudo detenido, se pudo subir y eliminar otra foto recién guardada.
+  La observadora conservó su estado anterior durante el corte y llegó a contador 0
+  al reconectar, sin perder el marcador.
+- Un publisher TCP que aceptaba conexiones sin responder provocó una notificación
+  fallida; `DELETE` devolvió 200 en **1,02 s**, pese a `SOCKUDO_TIMEOUT=10`.
+  SQLite y el archivo ya estaban eliminados. Se inspeccionó el estado real
+  «Eliminando…» y después el estado vacío.
+- HTTP real rechazó otra cuenta con 404, una petición anónima con 401 y una petición
+  cross-site sin token con 419. Filas y bytes permanecieron intactos. Los DELETE
+  permitidos del cliente HTTP enviaron el token de la cookie XSRF, sin saltarse CSRF.
+- Una carpeta sin permiso de escritura produjo 500 y rollback de la fila, sin
+  cambiar bytes. Una clave foránea SQLite diferida provocó un fallo real al hacer
+  commit: se restauraron fila y bytes originales, y el reintento posterior pasó.
+  Se comprobó el hash de una foto vecina antes/después.
+- Se eliminó una foto desechable del disco `public` histórico conservando otra fila
+  y archivo del disco `local` con la misma clave. Las pruebas HTTP cubren además
+  archivos ausentes, rutas inseguras, referencias compartidas, carpetas de otra
+  cuenta, fotos históricas sin propietario y ausencia de notificaciones en fallos.
+- Se inspeccionaron capturas de galería, confirmación, error, petición pendiente,
+  éxito y última foto eliminada, más una grabación con puntero real de cancelación,
+  error y reintento. A 390 píxeles CSS, galería y confirmación no tienen overflow;
+  el diálogo centra sus acciones y enfoca Cancelar. Es Chromium, no un teléfono real.
+
+Pasaron build frontend/SSR, build Rust, once pruebas Rust, nueve Vue, cinco pruebas
+operativas Python, Clippy y formato. Las evidencias visuales están en el thread de
+la implementación. No se recompiló un paquete release ni se probó WSS público.
+SQLite y disco no forman una transacción durable conjunta: la recuperación de un
+fallo de commit conserva los bytes en memoria y no garantiza recuperación frente
+a kill/OOM/corte de energía ni ante un fallo adicional al restaurar el archivo.

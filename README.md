@@ -51,6 +51,8 @@ Los lotes nuevos aparecen antes que los anteriores. Durante la sesión, las tarj
 
 El servidor valida contenido y genera nombres aleatorios. SQLite guarda los registros; las fotos están en `storage/app/private/jars/cookies/<user-id>/`. `/photos/<id>` autentica y comprueba el propietario antes de servir bytes, con `Cache-Control: private, no-store`. No hay `storage:link` ni servidor público de fotos.
 
+Cada foto guardada ofrece una X en la esquina superior derecha para eliminarla, con confirmación y opción de cancelar. En escritorio aparece al pasar el puntero por la foto o al enfocar sus controles con el teclado; en pantallas estrechas o sin hover permanece visible. `DELETE /photos/<id>` exige sesión, protección CSRF y propiedad; elimina solo esa fila y su archivo en el disco registrado, incluido el `public` histórico. Las rutas inseguras o compartidas requieren revisión y no se borran. Los errores conservan la tarjeta para reintentar; el éxito actualiza el contador y las otras pestañas mediante el canal privado existente. Si Sockudo falla, el borrado HTTP sigue funcionando y las otras pestañas se reconcilian al reconectar.
+
 ## Verificación
 
 ```sh
