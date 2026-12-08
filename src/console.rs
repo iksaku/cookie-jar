@@ -6,12 +6,11 @@ use crate::models::User;
 /// Run the separately installed Sockudo executable with this application's credentials.
 #[command("sockudo:start", long_running)]
 pub async fn sockudo_start(console: &mut Console) -> laravel::Result<u8> {
-    use laravel::config::broadcasting::ConnectionConfig;
     use std::os::unix::process::CommandExt;
 
     let config = laravel::config();
-    if config.broadcasting.default != "reverb" {
-        console.info("Sockudo is disabled; BROADCAST_CONNECTION is not reverb.");
+    if config.broadcasting.default != "sockudo" {
+        console.info("Sockudo is disabled; BROADCAST_CONNECTION is not sockudo.");
         return Ok(0);
     }
     let sockudo = config.section::<crate::config::Sockudo>();
@@ -23,13 +22,9 @@ pub async fn sockudo_start(console: &mut Console) -> laravel::Result<u8> {
         console.error("SOCKUDO_BINARY must be an absolute path readable by the service account.");
         return Ok(1);
     }
-    let Some(ConnectionConfig::Reverb(connection)) = config.broadcasting.connections.get("reverb")
-    else {
-        console.error("Configure the reverb broadcast connection first.");
-        return Ok(1);
-    };
-    if connection.app_id.is_empty() || connection.key.is_empty() || connection.secret.is_empty() {
-        console.error("Set REVERB_APP_ID, REVERB_APP_KEY and REVERB_APP_SECRET.");
+    let connection = config.section::<sockudo_laravel::SockudoConfig>();
+    if !connection.has_credentials() {
+        console.error("Set SOCKUDO_APP_ID, SOCKUDO_APP_KEY and SOCKUDO_APP_SECRET.");
         return Ok(1);
     }
     let error = std::process::Command::new(&sockudo.binary)
@@ -48,8 +43,8 @@ pub async fn sockudo_start(console: &mut Console) -> laravel::Result<u8> {
         .env("DEBUG", "false")
         .env("DEBUG_MODE", "false")
         .env("SHUTDOWN_GRACE_PERIOD", "20")
-        .env("HOST", &sockudo.host)
-        .env("PORT", sockudo.port.to_string())
+        .env("HOST", &sockudo.listen_host)
+        .env("PORT", sockudo.listen_port.to_string())
         .env("SOCKUDO_DEFAULT_APP_ID", &connection.app_id)
         .env("SOCKUDO_DEFAULT_APP_KEY", &connection.key)
         .env("SOCKUDO_DEFAULT_APP_SECRET", &connection.secret)

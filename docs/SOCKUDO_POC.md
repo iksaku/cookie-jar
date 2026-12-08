@@ -5,14 +5,16 @@ de host, el path estable, las unidades, el guard con opt-in explícito fuera de 
 el proxy propuesto están en [DEPLOYMENT.md](DEPLOYMENT.md#sockudo-instalación-fijada-y-activación-separada).
 Esos cambios siguen sin desplegarse; las comprobaciones nuevas se registran aparte
 en VERIFICATION.md. Las limitaciones de privacidad/revocación y entrega de abajo
-siguen vigentes.
+siguen vigentes. El arranque siguiente usa ahora el SDK oficial fijado; la sección
+de evidencia conserva los resultados históricos del PoC original.
 
 Este POC usa **dos ejecutables y dos procesos**: Cookie Jar HTTP y Sockudo 5.3.0.
 `cookie-jar sockudo:start` carga la configuración Laravel y hace `exec` del segundo
 ejecutable en Linux. No arranca HTTP, no crea un archivo de credenciales Sockudo,
-no necesita Redis ni un worker. El launcher exige `APP_ENV=local`; sus backends
-son volátiles. No se han cambiado el paquete, las unidades de despliegue, Caddy
-ni producción.
+no necesita Redis ni un worker. El launcher original exigía `APP_ENV=local` y
+usaba backends volátiles. La preparación actual permite otros entornos
+solo con el opt-in documentado en DEPLOYMENT.md y añade paquete/unidades sin
+activar Caddy ni producción.
 
 ## Arranque
 
@@ -35,7 +37,7 @@ cargo build --locked
 ```
 
 En el `.env` local existente, conserva `APP_KEY` y tus datos. Usa los valores de
-Sockudo de `.env.example`, cambia `BROADCAST_CONNECTION=reverb` y apunta
+Sockudo de `.env.example`, cambia `BROADCAST_CONNECTION=sockudo` y apunta
 `SOCKUDO_BINARY` a la ruta absoluta del ejecutable extraído. Las credenciales
 `cookie-jar-local*` son **dummy**, nunca para producción. El modo por defecto
 `discard` mantiene el dashboard sin conexiones WebSocket.
@@ -49,7 +51,8 @@ amp orb service start photos --command 'target/debug/cookie-jar serve' --port 80
 amp orb service start sockudo --command 'target/debug/cookie-jar sockudo:start' --port 8080
 ```
 
-El publisher usa `REVERB_HOST/PORT/SCHEME`; el listener usa `SOCKUDO_HOST/PORT`;
+El publisher SDK usa `SOCKUDO_HOST/PORT/SCHEME`; el listener usa
+`SOCKUDO_LISTEN_HOST/PORT`;
 el navegador usa `SOCKUDO_PUBLIC_HOST/PORT/TLS`. Son direcciones independientes.
 Para un navegador fuera del orb usa un único portal HTTPS con un gateway local
 que envíe los upgrades `/app/` a Sockudo y el resto del HTTP a Cookie Jar. Dos

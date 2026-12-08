@@ -22,16 +22,18 @@ fn sockudo_launcher_guards_production_and_passes_only_socket_configuration() {
                     if allow { "true" } else { "false" },
                 ),
                 ("SOCKUDO_BINARY", "/usr/bin/env"),
-                ("SOCKUDO_HOST", "127.0.0.1"),
-                ("SOCKUDO_PORT", "18081"),
-                ("REVERB_APP_ID", "fixture-id"),
-                ("REVERB_APP_KEY", "fixture-key"),
-                ("REVERB_APP_SECRET", "fixture-secret"),
+                ("SOCKUDO_HOST", "127.0.0.2"),
+                ("SOCKUDO_PORT", "19090"),
+                ("SOCKUDO_LISTEN_HOST", "127.0.0.1"),
+                ("SOCKUDO_LISTEN_PORT", "18081"),
+                ("SOCKUDO_APP_ID", "fixture-id"),
+                ("SOCKUDO_APP_KEY", "fixture-key"),
+                ("SOCKUDO_APP_SECRET", "fixture-secret"),
                 ("UNRELATED_SECRET", "must-not-reach-child"),
             ]);
         command.output().unwrap()
     };
-    let denied = command(false, "reverb");
+    let denied = command(false, "sockudo");
     assert!(!denied.status.success());
     let denied_output = String::from_utf8_lossy(&denied.stdout).to_string()
         + &String::from_utf8_lossy(&denied.stderr);
@@ -40,7 +42,7 @@ fn sockudo_launcher_guards_production_and_passes_only_socket_configuration() {
     let disabled = command(false, "discard");
     assert!(disabled.status.success());
     assert!(!String::from_utf8_lossy(&disabled.stdout).contains("SOCKUDO_DEFAULT_APP_SECRET="));
-    let allowed = command(true, "reverb");
+    let allowed = command(true, "sockudo");
     assert!(allowed.status.success());
     let output = String::from_utf8(allowed.stdout).unwrap();
     let environment: std::collections::BTreeMap<_, _> = output
@@ -50,6 +52,14 @@ fn sockudo_launcher_guards_production_and_passes_only_socket_configuration() {
     assert_eq!(environment.get("ENVIRONMENT"), Some(&"production"));
     assert_eq!(environment.get("PUSH_ALLOW_MEMORY_DRIVERS"), Some(&"true"));
     assert_eq!(
+        environment.get("SOCKUDO_DEFAULT_APP_ID"),
+        Some(&"fixture-id")
+    );
+    assert_eq!(
+        environment.get("SOCKUDO_DEFAULT_APP_KEY"),
+        Some(&"fixture-key")
+    );
+    assert_eq!(
         environment.get("SOCKUDO_DEFAULT_APP_SECRET"),
         Some(&"fixture-secret")
     );
@@ -57,6 +67,7 @@ fn sockudo_launcher_guards_production_and_passes_only_socket_configuration() {
         environment.get("SOCKUDO_DEFAULT_APP_ALLOWED_ORIGINS"),
         Some(&"https://gallery.example.test")
     );
+    assert_eq!(environment.get("HOST"), Some(&"127.0.0.1"));
     assert_eq!(environment.get("PORT"), Some(&"18081"));
     assert!(!environment.contains_key("UNRELATED_SECRET"));
     assert!(!environment.contains_key("APP_BASE_PATH"));
@@ -221,10 +232,17 @@ async fn legacy_schema_names_and_foreign_keys_remain_usable(
 fn realtime_app() -> Application {
     app::testing::configure()
         .with_envs([
-            ("BROADCAST_CONNECTION", "reverb"),
-            ("REVERB_APP_ID", "local-poc"),
-            ("REVERB_APP_KEY", "local-poc-key"),
-            ("REVERB_APP_SECRET", "local-poc-secret"),
+            ("BROADCAST_CONNECTION", "sockudo"),
+            ("SOCKUDO_APP_ID", "local-poc"),
+            ("SOCKUDO_APP_KEY", "local-poc-key"),
+            ("SOCKUDO_APP_SECRET", "local-poc-secret"),
+            ("SOCKUDO_HOST", "127.0.0.2"),
+            ("SOCKUDO_PORT", "19090"),
+            ("SOCKUDO_SCHEME", "http"),
+            ("SOCKUDO_TIMEOUT", "1"),
+            ("SOCKUDO_PUBLIC_HOST", "gallery.example.test"),
+            ("SOCKUDO_PUBLIC_PORT", "443"),
+            ("SOCKUDO_PUBLIC_TLS", "true"),
         ])
         .create()
 }
@@ -262,6 +280,31 @@ async fn private_photo_subscriptions_require_the_owner(app: Application) -> lara
         .assert_ok()
         .assert_dont_see("local-poc-secret")
         .assert_inertia()
-        .equals("realtime.key", "local-poc-key");
+        .equals("realtime.key", "local-poc-key")
+        .equals("realtime.host", "gallery.example.test")
+        .equals("realtime.port", 443)
+        .equals("realtime.tls", true);
+
+    let _disk = storage::fake("local")?;
+    let http = laravel::http::client::fake();
+    app.post("/photos")
+        .acting_as(&owner)
+        .header("X-Socket-ID", "123.456")
+        .attach("photo", Attachment::from_path("tests/fixtures/cookie.png"))
+        .await
+        .assert_ok();
+    http.assert_sent(|request| {
+        request
+            .url()
+            .starts_with("http://127.0.0.2:19090/apps/local-poc/events?")
+            && request.url().contains("auth_key=local-poc-key")
+            && request.data()
+                == json!({
+                    "name": "PhotoSaved",
+                    "channels": [channel],
+                    "data": "{}",
+                    "socket_id": "123.456",
+                })
+    });
     Ok(())
 }

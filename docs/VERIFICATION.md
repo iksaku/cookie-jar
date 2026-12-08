@@ -428,3 +428,72 @@ y proxy y desplegar. No hay garantía de entrega durable ni revocación inmediat
 sockets en dispositivos remotos. El procedimiento y rollback de ejecutable/config
 se documentan en DEPLOYMENT.md; el rollback de SQLite sigue siendo una decisión de
 recuperación distinta. Ninguna prueba aquí acredita restauración de Snapshooter.
+
+## SDK oficial Sockudo · 8 de diciembre de 2026
+
+Se registró `sockudo_laravel::SockudoServiceProvider` del SDK oficial 0.2.0,
+fijado por Git al commit `59273366f71c853d528a64678ef3a6059a1c7309`, junto con
+`sockudo-http` 2.2.0 de la misma revisión. La consulta a la API e índice sparse de
+crates.io devolvió 404 para `sockudo-laravel-rust`; no se usó una dependencia flotante.
+El lockfile añade 46 identidades de paquetes sin retirar ni cambiar versiones de
+las anteriores. Antes de integrarlo pasaron sus ocho tests y dos ejemplos de
+documentación en un árbol aislado con Laravel 0.2.0.
+
+El SDK registra la conexión `sockudo` usando el transporte Pusher compatible del
+framework. Se conservan Echo, eventos vacíos, exclusión del socket emisor y auth
+por propietario; no se activan V2 ni tokens de capacidad. El launcher obtiene las
+credenciales del `SockudoConfig` del SDK; el bind pasa a `SOCKUDO_LISTEN_HOST/PORT`.
+El endpoint publisher y la dirección pública siguen separados. DEPLOYMENT.md
+documenta cómo cambiar los nombres del PoC y restaurarlos junto con un rollback
+de código. No se reescribió configuración existente.
+
+Validación local en el orb, sin acceder a la VM ni modificar Caddy/CDN:
+
+- `npm run build`, `cargo build --locked -j 2`, formato y Clippy con
+  `--locked --all-targets -D warnings`: aprobados.
+- `cargo test --locked -j 2`: diez pruebas aprobadas. Se extendieron los casos
+  existentes de launcher y auth: endpoint publisher distinto del bind y del
+  navegador, credenciales del SDK, publicación firmada al endpoint configurado,
+  evento vacío/exclusión del socket y ausencia del secret en HTML/props.
+  El transporte HTTP del publisher se sustituye por el fake del framework en ese
+  caso, no por un fake de broadcasting.
+- Ocho pruebas Vue y cinco pruebas operativas Python aprobadas, sin cambiar el
+  frontend ni el instalador. Las dos licencias SDK se conservan en
+  SOCKUDO_SDK_LICENSES.md, incluido por el empaquetador y la allowlist de docs.
+- `CARGO_BUILD_JOBS=2 bash scripts/package.sh`: aprobado. Se extrajo el tar
+  optimizado sin fuentes/datos, se compararon instalador/unidades/licencias SDK
+  y se ejecutaron las cinco migraciones y el guard de producción con la conexión
+  `sockudo`. `ldd` resolvió solo libgcc_s, libm, libc y el loader GNU, sin nuevas
+  bibliotecas dinámicas para Cookie Jar. El smoke de sockets/navegador de abajo
+  usa debug; no se presenta como un smoke completo del tar optimizado.
+- Se repitió el instalador oficial verificado dos veces en otro árbol desechable,
+  con propiedad root real y `--version` como www-data. Solo cambian los destinos
+  y se omite el daemon-reload del instalador. Se arrancaron unidades systemd
+  desechables con las restricciones originales, configuración production/opt-in,
+  cuenta, SQLite y fotos independientes. El firewall se sustituye por un no-op;
+  no se aplicaron reglas a la red activa del orb.
+- El smoke real HTTP/WebSocket contra Sockudo 5.3.0 aprobó suscripción privada,
+  publicación después de subir, rechazo de otro canal/anónimo y Origin ajeno,
+  payload vacío y bytes exactos de descarga privada. Una subida durante el corte
+  real de Sockudo devolvió 200 y persistió la foto. También pasaron reinicio,
+  stop/start con PartOf y conservación de sesión/fotos. Este smoke usa el binario
+  debug con el SDK fijado, no el antiguo binario del PoC.
+- Otro proceso desechable usó `SOCKUDO_TIMEOUT=10` y un publisher TCP que recibió
+  el evento pero nunca respondió. La subida devolvió 200 en **1029 ms**, por el
+  límite externo de un segundo; la descarga posterior conservó los bytes exactos.
+  Esto ejercita un transporte bloqueado, además del rechazo inmediato por puerto
+  cerrado del caso de outage.
+- Chromium abrió dos pestañas autenticadas. La observadora pasó de dos a tres
+  fotos únicas y decodificadas al subir en la otra, con un marcador JavaScript
+  intacto: no hubo recarga del documento. Con Sockudo detenido la otra pestaña
+  guardó la cuarta foto y la observadora siguió en tres; al arrancar Sockudo llegó
+  a cuatro, conservando el marcador y sin duplicados. Los registros de red
+  muestran auth privada, subida HTTP y recarga parcial Inertia con 200.
+
+Se retiraron las unidades/enlaces y el mount desechables; no quedaron listeners
+de las pruebas. No se instalaron servicios permanentes en el orb.
+
+No se probó Protocol V2, una actualización del ejecutable servidor, WSS del dominio
+real, carga ni restauración de backups. Siguen pendientes las decisiones sobre
+memoria en producción y confianza de la LAN descritas arriba. No se hizo push,
+deploy ni cambios de settings compartidos o del host vivo.

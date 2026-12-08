@@ -271,10 +271,22 @@ unidad, corregir permisos/disco y repetir antes de activar. El tar contiene el i
 y licencia, no el ELF de Sockudo. Auto-deploy no ejecuta instaladores/unidades del tar;
 el administrador debe aprovisionar esta revisión por separado antes del primer deploy.
 
+La aplicación registra `SockudoServiceProvider` del SDK oficial
+[`sockudo-laravel-rust` 0.2.0](https://github.com/sockudo/sockudo/tree/59273366f71c853d528a64678ef3a6059a1c7309/server-sdks/sockudo-laravel-rust),
+fijado al commit `59273366f71c853d528a64678ef3a6059a1c7309` en Cargo.toml/lock.
+El crate aún no aparece en crates.io en la consulta realizada; el build descarga
+ese commit por HTTPS de GitHub, incluido su cliente `sockudo-http` 2.2.0 del mismo
+repositorio. `--locked` conserva la revisión; no seguir `master` ni ejecutar un
+`cargo update` como parte de un deploy. El SDK y el servidor 5.3.0 tienen versiones
+independientes. El SDK registra configuración, cliente y conexión de broadcasting;
+no instala ni supervisa el servidor. Echo sigue usando su transporte Pusher compatible,
+sin activar V2 ni tokens de capacidad para esta galería privada.
+
 El launcher usa `/usr/local/bin/sockudo` por defecto, también desde comandos Laravel;
 `SOCKUDO_BINARY` permite solo ruta absoluta. No depende del PATH ni de `/root`.
 `cookie-jar sockudo:start` carga el mismo `.env` que HTTP desde cwd, copia solo las
-variables necesarias al hijo y hace `exec`: systemd supervisa directamente Sockudo.
+variables necesarias al hijo desde `SockudoConfig` del SDK y hace `exec`: systemd
+supervisa directamente Sockudo.
 No hay shell que interprete el `.env`, secreto en argumentos, segunda copia de
 credenciales ni `EnvironmentFile` con sintaxis distinta. Cambia cwd a `/` después de
 cargar Laravel para evitar el descubrimiento de `config/config.*` de la release;
@@ -290,21 +302,41 @@ nuevo**, genera credenciales distintas de los dummy locales, guárdalas con `sud
 en `/etc/cookie-jar/app.env` (root:www-data 0640) y revisa estos valores:
 
 ```dotenv
-BROADCAST_CONNECTION=reverb
-REVERB_APP_ID=<ID_NUEVO>
-REVERB_APP_KEY=<CLAVE_PUBLICA_ALEATORIA>
-REVERB_APP_SECRET=<SECRETO_ALEATORIO_LARGO>
-REVERB_HOST=10.0.2.167
-REVERB_PORT=8080
-REVERB_SCHEME=http
-SOCKUDO_BINARY=/usr/local/bin/sockudo
+BROADCAST_CONNECTION=sockudo
+SOCKUDO_APP_ID=<ID_NUEVO>
+SOCKUDO_APP_KEY=<CLAVE_PUBLICA_ALEATORIA>
+SOCKUDO_APP_SECRET=<SECRETO_ALEATORIO_LARGO>
 SOCKUDO_HOST=10.0.2.167
 SOCKUDO_PORT=8080
+SOCKUDO_SCHEME=http
+SOCKUDO_TIMEOUT=1
+SOCKUDO_BINARY=/usr/local/bin/sockudo
+SOCKUDO_LISTEN_HOST=10.0.2.167
+SOCKUDO_LISTEN_PORT=8080
 SOCKUDO_PUBLIC_HOST=cookie-jar.jglz.io
 SOCKUDO_PUBLIC_PORT=443
 SOCKUDO_PUBLIC_TLS=true
 SOCKUDO_ALLOW_MEMORY_DRIVERS=true
 ```
+
+`SOCKUDO_HOST/PORT/SCHEME` son el endpoint HTTP del publisher SDK;
+`SOCKUDO_LISTEN_HOST/PORT` son el bind del servidor;
+`SOCKUDO_PUBLIC_HOST/PORT/TLS` son la dirección del navegador. No deben confundirse:
+un bind comodín no es una dirección de publicación y un hostname público no obliga
+a enviar el API firmado por Caddy. El SDK tiene puerto por defecto 6001 y timeout
+de diez segundos; aquí se configuran explícitamente 8080 y un segundo. La subida
+conserva además su límite externo de un segundo aunque cambie el timeout del SDK.
+Los errores de notificación nunca revierten una foto persistida.
+
+Para migrar desde el PoC anterior, conserva una copia privada de la configuración y
+detén ambos servicios antes de cambiar binario/config. Renombra `REVERB_APP_ID/KEY/SECRET`
+a `SOCKUDO_APP_ID/KEY/SECRET`, mueve `REVERB_HOST/PORT/SCHEME` al endpoint
+`SOCKUDO_HOST/PORT/SCHEME`, y mueve el antiguo bind `SOCKUDO_HOST/PORT` a
+`SOCKUDO_LISTEN_HOST/PORT`. Selecciona `BROADCAST_CONNECTION=sockudo` y conserva
+los valores públicos y el opt-in. No se reescribe `.env` ni se rotan credenciales
+automáticamente; no basta cambiar el nombre de la conexión. Un rollback al binario
+del PoC requiere restaurar también su configuración `reverb` y sus nombres antiguos
+antes de arrancar ambos procesos. SQLite/fotos no cambian por esta migración.
 
 **Decisión explícita pendiente:** fuera de `APP_ENV=local`, el launcher falla sin
 `SOCKUDO_ALLOW_MEMORY_DRIVERS=true`. Este opt-in reconoce backends memory/local de
@@ -441,6 +473,9 @@ del primer update live: auto-deploy descarta esos archivos del tar deliberadamen
 Actualizar la app **no** actualiza Sockudo: para cambiarlo revisa versión, dos hashes,
 licencia, dependencias y guard/config de upstream en `install-sockudo`, conserva la
 versión anterior y ejecuta el instalador revisado con ambos servicios detenidos.
+Actualizar el SDK exige revisar explícitamente el commit Git y el lockfile y repetir
+auth privada, publish/exclusión del emisor, outage y reconexión contra el servidor
+fijado; no supone actualizar el ELF ni habilitar Protocol V2.
 El enlace estable solo cambia procesos futuros. Prueba de nuevo auth, publish,
 reconexión y outage antes de retirar el ejecutable previo; nunca borres versiones
 ni backups automáticamente. El `.env` compartido no retrocede con `current`.

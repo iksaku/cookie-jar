@@ -32,7 +32,7 @@ pub async fn index(user: Authenticated<User>) -> laravel::Result<Page> {
             .collect();
         Ok::<_, laravel::Error>(photos)
     });
-    let photos = if laravel::config().broadcasting.default == "reverb" {
+    let photos = if laravel::config().broadcasting.default == "sockudo" {
         photos.live(inertia::on(&PhotoSaved { user_id })?)
     } else {
         photos

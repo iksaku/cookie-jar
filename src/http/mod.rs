@@ -35,19 +35,16 @@ pub struct HandleInertiaRequests {
 
 impl inertia::Middleware for HandleInertiaRequests {
     async fn share(&self, _request: &Request) -> laravel::Result<inertia::Props> {
-        use laravel::config::broadcasting::ConnectionConfig;
         let config = laravel::config();
-        let realtime = if config.broadcasting.default == "reverb" {
+        let realtime = if config.broadcasting.default == "sockudo" {
             let sockudo = config.section::<crate::config::Sockudo>();
-            match &config.broadcasting.connections["reverb"] {
-                ConnectionConfig::Reverb(connection) => serde_json::json!({
-                    "key": connection.key,
-                    "host": sockudo.public_host,
-                    "port": sockudo.public_port,
-                    "tls": sockudo.public_tls,
-                }),
-                _ => serde_json::Value::Null,
-            }
+            let connection = config.section::<sockudo_laravel::SockudoConfig>();
+            serde_json::json!({
+                "key": connection.key,
+                "host": sockudo.public_host,
+                "port": sockudo.public_port,
+                "tls": sockudo.public_tls,
+            })
         } else {
             serde_json::Value::Null
         };
