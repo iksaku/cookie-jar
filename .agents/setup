@@ -22,6 +22,23 @@ mkdir -p .amp/in/orb-backup
 downloads="$(mktemp -d "$repo_root/.amp/in/orb-backup/setup.XXXXXX")"
 trap 'rm -rf -- "$downloads"' EXIT
 
+step 'Checking Tailscale binaries (no service or login)'
+ts_version=1.104.4
+if [[ $(tailscale version 2>/dev/null | head -n1) != "$ts_version" ||
+      $(tailscaled --version 2>/dev/null | head -n1) != "$ts_version" ]]; then
+    arch=$(dpkg --print-architecture)
+    case "$arch" in
+        amd64) checksum=624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9 ;;
+        arm64) checksum=a1c249ce6bdebef62e1ae3b997595555bce2ae4709bf95a718e9ca7a129dad7e ;;
+        *) printf 'Unsupported Tailscale architecture\n' >&2; exit 1 ;;
+    esac
+    archive="tailscale_${ts_version}_${arch}.tgz"
+    curl --compressed --fail --silent --show-error --location "https://pkgs.tailscale.com/stable/$archive" -o "$downloads/$archive"
+    printf '%s  %s\n' "$checksum" "$downloads/$archive" | sha256sum --check -
+    tar -xzf "$downloads/$archive" -C "$downloads" --strip-components=1 "${archive%.tgz}/tailscale" "${archive%.tgz}/tailscaled"
+    sudo install -m 0755 "$downloads/tailscale" "$downloads/tailscaled" /usr/local/bin/
+fi
+
 step 'Installing the pinned Rust toolchain'
 export PATH="$HOME/.cargo/bin:$PATH"
 if ! command -v rustup >/dev/null 2>&1; then

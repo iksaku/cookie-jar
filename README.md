@@ -121,6 +121,10 @@ Descarga las dependencias de ambos lockfiles y compila los assets. No compila to
 caché existente en `~/.cargo/build/laravel-rust`. No se necesita PHP, Composer, Redis,
 PostgreSQL, Docker ni acceso a la VM para preparar este checkout.
 
+Setup también instala `tailscale` y `tailscaled` sin iniciar el servicio ni conectar el orb
+a la red privada. La autenticación se realiza solo cuando se necesita
+[administrar la VM](docs/DEPLOYMENT.md#11-administración-por-tailscale).
+
 Amp guarda el resultado de setup en su snapshot del proyecto. Un snapshot exacto omite
 setup; uno desactualizado vuelve a ejecutarlo sobre las herramientas/cachés conservadas.
 Los hooks deben llegar a la rama base del proyecto para preparar futuros orbs; un commit

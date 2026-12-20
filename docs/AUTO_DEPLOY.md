@@ -23,7 +23,7 @@ estado ni se conceden scopes de administración/borrado de dispositivos para lim
 `TS_CLIENT_ID` y `TS_AUDIENCE` **no son secretos**. No se necesita auth key reutilizable,
 client secret OAuth, clave SSH, PAT ni API key de Tailscale en GitHub. El único token
 GitHub es el `GITHUB_TOKEN` temporal provisto por Actions. El issuer de Amp, sus
-sujetos OIDC y el tag `cookie-jar-orb` no autorizan al runner de GitHub.
+sujetos OIDC y el tag `tag:ampcode-cookie-jar` no autorizan al runner de GitHub.
 
 Alternativas descartadas:
 
@@ -56,7 +56,7 @@ recibe además `id-token: write`. No necesita `contents: write`,
 3. En Tailscale → Settings → Trust credentials → OpenID Connect crear una identidad
    **nueva y dedicada**. Issuer: `https://token.actions.githubusercontent.com`.
    Scope único **Auth Keys → Write** (`auth_keys`), restringido exactamente al tag
-   `tag:cookie-jar-ci`, nunca `tag:cookie-jar-vm` ni `tag:cookie-jar-orb`.
+   `tag:cookie-jar-ci`, nunca `tag:cookie-jar-vm` ni `tag:ampcode-cookie-jar`.
 4. Subject exacto para la configuración consultada:
    `repo:iksaku/cookie-jar:environment:production`. Añadir **todas** estas custom
    claim rules, con coincidencia exacta, sin comodines:
