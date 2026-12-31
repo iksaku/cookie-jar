@@ -1,49 +1,48 @@
-# Cookie Jar · Laravel Rust
+# Cookie Jar · Laravel Go
 
-Demo privado para una presentación de recuperación con Snapshooter. Laravel Rust **0.2.0 beta**, Inertia 3, Vue 3 y Tailwind CSS 4; SQLite y fotos privadas en disco local. Sin PHP, Jetstream, registro público, PostgreSQL, S3, Redis ni workers adicionales.
+Demo privado para una presentación de recuperación con Snapshooter. Laravel Go **0.7.0**, Inertia 3, Vue 3 y Tailwind CSS 4; SQLite y fotos privadas en disco local. El código Rust se conserva como respaldo y no participa en CI.
 
 ## Desarrollo
 
-Requiere Rust 1.99+ (probado con 1.100.1), compilador C/linker, Node 22.18+/24.11+/26 y npm. Desde la raíz:
+Requiere Go 1.27.5, Clang 21, Node 24 y npm. En Debian 13 o Ubuntu 24.04, `bash scripts/install-clang.sh` instala Clang si falta. Desde la raíz de un checkout nuevo:
 
 ```sh
 cp .env.example .env
 mkdir -p storage/app/private
 npm ci
 npm run build
-cargo run -- key:generate
-cargo run -- migrate
+export CGO_ENABLED=1 CC=clang-21 CXX=clang++-21 CGO_CXXFLAGS='-O2 -g0 -nostdinc++'
+go build -trimpath -o target/cookie-jar .
+target/cookie-jar key:generate
+target/cookie-jar go:migrate
 read -rs -p 'Contraseña de demo: ' DEMO_PASSWORD; echo
 export DEMO_PASSWORD
-cargo run -- demo:user
+target/cookie-jar demo:user
 unset DEMO_PASSWORD
-cargo run
+target/cookie-jar serve
 ```
 
 `demo:user` crea `yo@jorgeglz.io`; si existe, no cambia su contraseña. La contraseña acordada se conserva en 1Password, nunca en este repositorio. Abre el puerto 8000 **solo en tu máquina de desarrollo**. Para HMR ejecuta `npm run dev` en otra terminal; no uses el archivo `public/hot` en producción.
 
 ### SSR embebido
 
-`INERTIA_SSR=true` renderiza Login, Dashboard y Error en **V8 dentro del proceso Rust**.
+`INERTIA_SSR=true` renderiza Login, Dashboard y Error en **V8 dentro del proceso Go**.
 El navegador hidrata esos nodos; las visitas Inertia siguen recibiendo JSON y las
 subidas/descargas no pasan por V8. No hay servidor Node ni un puerto SSR.
 `npm run build` genera los assets del navegador y `bootstrap/ssr/renderer.js`;
-**ejecútalo antes de compilar o probar Rust**. `include_str!` incorpora el renderer en el
-binario y Cargo lo recompila al cambiar el bundle. No se distribuye ese JS por separado.
-Node/npm solo se necesitan al compilar; el primer build de V8 descarga su biblioteca
-estática precompilada desde GitHub (requiere red y más caché/tiempo de compilación).
+**ejecútalo antes de compilar o probar Go**. `go:embed` incorpora el renderer y la vista al binario. Node/npm solo se necesitan al compilar. Go descarga la biblioteca estática de V8 como módulo de la plataforma.
 
-Después de cambiar Vue/JS, recompila ambos bundles y Rust para mantenerlos sincronizados.
-Para HMR usa `INERTIA_SSR=false` y reinicia Rust: el renderer embebido no se actualiza
+Después de cambiar Vue/JS, recompila ambos bundles y Go para mantenerlos sincronizados.
+Para HMR usa `INERTIA_SSR=false` y reinicia Go: el renderer embebido no se actualiza
 desde Vite. El mismo ajuste desactiva SSR sin recompilar para volver a CSR.
 
 Un único hilo renderiza con un isolate nuevo por página para no compartir props privadas.
 La cola admite ocho trabajos y la espera máxima es de dos segundos; error, saturación o
 timeout devuelven el documento CSR. V8 no proporciona Node, `fetch`, timers ni un event
-loop de I/O; los datos deben llegar en los props desde Rust. Solo se ejecuta el bundle
+loop de I/O; los datos deben llegar en los props desde Go. Solo se ejecuta el bundle
 de confianza compilado con la app. No hay aislamiento de proceso ni recuperación ante
 un fallo nativo/OOM de V8; no es un sandbox para código de usuarios ni un servicio SSR
-general. Se conserva la prioridad del título gestionado por Laravel sobre `<Head>` Vue.
+general. Vue gestiona los títulos con `<Head>`.
 
 Después de iniciar sesión se abre `/dashboard`: selector múltiple «Subir galletas», drag-and-drop y galería masonry. Formatos JPG, PNG, GIF y WebP, hasta 10 MiB por archivo. Cada foto tiene una instancia independiente de **Inertia `useHttp`** y su propia petición: círculo con progreso real de transporte 0–100 %, estado «Guardando» al terminar el envío y foto persistida solo tras confirmar archivo + registro. Sin WebSockets, polling ni visitas de router que cancelen otra subida.
 
@@ -57,26 +56,17 @@ Cada foto guardada ofrece una X en la esquina superior derecha para eliminarla, 
 
 ```sh
 npm run build
-cargo test --locked
-cargo clippy --all-targets -- -D warnings
+go test -mod=readonly -trimpath ./...
+go vet -mod=readonly -trimpath ./...
 LARAVEL_BYPASS_ENV_CHECK=1 npm test
 python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Los tests Rust usan SQLite en memoria con migraciones y almacenamiento fake, sin requerir `.env`; las pruebas Python solo usan directorios temporales. La prueba de limpieza manual requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
+Las pruebas Go usan SQLite y almacenamiento temporales. `bash scripts/smoke-release.sh` prueba el paquete extraído con un usuario desechable, HTTP, CSRF, SSR, subida, descarga y borrado. Requiere Bash, Python 3, curl, jq, openssl y sqlite3. Ninguna prueba restaura un respaldo real.
 
-GitHub Actions ejecuta estas comprobaciones, `cargo fmt --all -- --check` y `cargo build --locked`
-en pushes a cualquier rama y en PR (incluidos los de forks). Se omite CI si solo cambian
-archivos Markdown, `.gitignore`, `.editorconfig`, `.env.example` o archivos de `.agents/`
-y `.amp/`. CI usa Ubuntu 24.04, el Rust
-fijado en `rust-toolchain.toml` y Node 24 LTS, con dependencias de los lockfiles. No necesita
-secretos ni acceso a la VM. Todo está en `.github/workflows/ci.yml`: si CI se activa en un push a
-`main`, solo si pasa el job `checks`, compila/empaqueta en Debian 13 amd64 y despliega automáticamente,
-sin variable de activación ni aprobación por ejecución. PR, forks y otras ramas
-nunca empaquetan ni despliegan. Antes de incorporar el
-workflow, configurar [GitHub OIDC, Tailscale y la VM](docs/AUTO_DEPLOY.md).
+GitHub Actions compila, prueba y empaqueta en un solo job, sin secretos ni acceso a la VM. Solo un push a `main` que active CI y pase las pruebas despliega automáticamente. Antes de integrar la rama revisa [el despliegue](docs/AUTO_DEPLOY.md) y verifica la compatibilidad de una copia de los datos.
 
-## Actualizaciones de Laravel Rust
+## Actualizaciones de Laravel Rust (solo respaldo)
 
 La referencia oficial para futuras actualizaciones es el skill
 [upgrading-laravel-rust](https://github.com/laravel/rust/blob/0.x/.agents/skills/upgrading-laravel-rust/SKILL.md)
@@ -115,11 +105,8 @@ Esta entrega crea una SQLite nueva; no convierte automáticamente una base Postg
 
 ## Amp orbs
 
-`.agents/setup` instala los paquetes de compilación/pruebas que falten, Rust **1.100.1**
-con Clippy/rustfmt y, solo si Node no es compatible, Node **24.11.0** con checksum oficial.
-Descarga las dependencias de ambos lockfiles y compila los assets. No compila todo Rust:
-`cargo test --locked` o `cargo build --locked` reutilizan el registro descargado y cualquier
-caché existente en `~/.cargo/build/laravel-rust`. No se necesita PHP, Composer, Redis,
+`.agents/setup` instala Go **1.27.5**, Clang 21 y, solo si Node no es compatible, Node **24.11.0** con checksum oficial.
+Descarga las dependencias Go de la plataforma y compila los assets. No se necesita PHP, Composer, Redis,
 PostgreSQL, Docker ni acceso a la VM para preparar este checkout.
 
 Setup también instala `tailscale` y `tailscaled` sin iniciar el servicio ni conectar el orb
@@ -134,7 +121,7 @@ local o una ejecución manual no publica ni comprueba ese snapshot.
 `.agents/resume` se ejecuta después de activar/restaurar el orb y en cada despertar:
 crea `.env` desde el ejemplo **solo si falta**, con permisos privados, y las carpetas locales
 de almacenamiento. No descarga, migra, crea usuarios, genera claves ni arranca servicios.
-Completa una vez los pasos `key:generate`, `migrate` y `demo:user` de Desarrollo usando
+Completa una vez los pasos `key:generate`, `go:migrate` y `demo:user` de Desarrollo usando
 credenciales propias del orb, nunca las del demo desplegado. Configuración, SQLite y fotos
 existentes no se sustituyen al repetir los hooks. Setup no escribe claves ni sesiones que
 puedan quedar compartidas en un snapshot.

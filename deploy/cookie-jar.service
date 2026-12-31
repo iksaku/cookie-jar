@@ -1,5 +1,5 @@
 [Unit]
-Description=Cookie Jar - Laravel Rust demo
+Description=Cookie Jar - Laravel Go demo
 Wants=network-online.target
 Requires=cookie-jar-firewall.service
 After=network-online.target cookie-jar-firewall.service

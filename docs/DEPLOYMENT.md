@@ -12,38 +12,33 @@ el workflow. No sustituye los procedimientos de recuperación de esta guía.
 
 ## 1. Qué compilar y qué subir
 
-El binario **contiene** las migraciones Rust y el renderer Vue SSR ejecutado en V8 embebido.
-**No contiene** los JS/CSS del navegador, manifest Vite, vista HTML, `.env`, SQLite ni fotos.
-No se necesita Rust, Node, npm, PHP o Laravel CLI en la VM para ejecutar el paquete.
+El binario **contiene** las migraciones Go, la vista HTML y el renderer Vue SSR ejecutado en V8 embebido.
+**No contiene** los JS/CSS del navegador, manifest Vite, `.env`, SQLite ni fotos.
+No se necesita Go, Clang, Node, npm, PHP o Laravel CLI en la VM para ejecutar el paquete.
 No hay proceso Node, puerto SSR ni bundle SSR externo en la VM. Este cambio de fuente
 no actualiza la release ya desplegada; las evidencias históricas siguen en VERIFICATION.md.
 
-Compila en Debian 13 amd64, en la propia VM o en una máquina/CI equivalente. En una máquina de compilación Debian instala `build-essential pkg-config ca-certificates curl git`, Rust 1.99+ vía rustup y Node LTS 24 (o 22.18+/26) desde su distribución oficial; verifica `rustc --version`, `cargo --version`, `node --version` y `npm --version`. No compiles para macOS, Windows ni ARM. Usa el target por defecto `x86_64-unknown-linux-gnu`; no actives `target-cpu=native`, pues podría requerir instrucciones de otra CPU.
+Compila en Debian 13 o Ubuntu 24.04 amd64 con Go 1.27.5, Clang 21, `build-essential`, Node 24 y npm. Para probar el paquete instala también Python 3, jq, openssl, curl y sqlite3. Verifica las bibliotecas del artefacto en Debian 13 antes de cambiar de runtime.
 
 ```sh
-npm ci
-npm run build
-cargo test --locked
+export CGO_ENABLED=1 CC=clang-21 CXX=clang++-21 CGO_CXXFLAGS='-O2 -g0 -nostdinc++'
+bash scripts/package.sh
+go test -trimpath -mod=readonly ./...
 LARAVEL_BYPASS_ENV_CHECK=1 npm test
 python3 -m unittest discover -s tests -p 'test_*.py' -v
-bash scripts/package.sh
+bash scripts/smoke-release.sh
 file target/release/cookie-jar
 ldd target/release/cookie-jar
 sha256sum target/cookie-jar-linux-amd64.tar.gz
 ```
 
-El script ejecuta `npm ci`, `npm run build` y `cargo build --release --locked`. Entrega `target/cookie-jar-linux-amd64.tar.gz`. Incluye `cookie-jar`, `public/build/manifest.json`, JS/CSS de `public/build/assets/`, icono/robots, `resources/views/app.html`, unidades systemd y firewall, `bin/cookie-jar-clean-slate`, `.env.example`, estas guías y `AGENTS.md` en la raíz para que ohmypi encuentre las instrucciones de operación. No subas `target/debug`, `node_modules`, el `.env` de desarrollo ni la SQLite de desarrollo.
+El script compila Vue y Go y genera `target/cookie-jar-linux-amd64.tar.gz` con el ejecutable, assets, unidades systemd, firewall, herramientas, `.env.example` y guías. No subas `node_modules`, el `.env` ni datos locales.
 
-El build frontend también genera `bootstrap/ssr/renderer.js`, que Cargo incorpora al
-ejecutable; no lo añadas al tar. Compila frontend **antes** de Rust y publica binario y
-assets del mismo build. El crate `v8` descarga una biblioteca estática precompilada
-durante su primer build: permite acceso a GitHub desde la máquina de compilación y
-conserva la caché. No necesita esa descarga en la VM. La primera petición SSR inicializa
-V8; cada render usa un isolate nuevo en un hilo dedicado. Error, cola llena o espera de
-dos segundos activan CSR. Un fallo nativo/OOM afecta al proceso Rust; systemd conserva
-su política de reinicio, sin prometer aislamiento frente a fallos del motor.
+`go:embed` incluye `bootstrap/ssr/renderer.js`. Compila Vue antes de Go y publica binario y assets juntos. Cada render usa un isolate nuevo. Error, cola llena o espera de dos segundos activan CSR. Un fallo nativo/OOM afecta al proceso Go.
 
-**Compatibilidad:** GNU/Linux amd64 y glibc compatible. La compilación de referencia se hace en Debian 13; no asumas que funciona en Debian 12/Alpine. SQLite está enlazada por la dependencia Rust (`libsqlite3-sys`, compilación bundled); la utilidad `sqlite3` sigue siendo conveniente para administración/backups. Consulta la sección de verificación al final para el `ldd` realmente observado. Si recompilas, repite `ldd`: instala las bibliotecas que reporte, no supongas que sigue siendo idéntico.
+**Compatibilidad:** GNU/Linux amd64 con glibc y `libstdc++6`. Laravel Go integra SQLite mediante `modernc.org/sqlite`. Repite `ldd` para cada release.
+
+**Cambio desde Rust:** ensaya primero con una copia de SQLite y ambos discos (`private` y `public`). La base debe incluir `jar_images.user_id` y `disk`. Conserva la clave, la configuración y la release Rust. Con las escrituras detenidas y un respaldo coherente, usa `go:migrate --force`. Go separa `go_sessions` y `go_migrations` de las tablas anteriores y exige volver a iniciar sesión. Para volver a Rust detén Go, recupera el enlace y configuración anteriores y verifica las fotos nuevas sobre los datos actuales. Restaurar una copia antigua perdería escrituras posteriores. No mezcles los comandos de migración de ambos binarios.
 
 ## 2. Preparar la VM una sola vez
 
@@ -150,8 +145,8 @@ DB_CONNECTION=sqlite
 DATABASE_URL=sqlite:///srv/cookie-jar/shared/storage/app/database.sqlite?mode=rwc
 FILESYSTEM_DISK=local
 SESSION_DRIVER=database
-SESSION_TABLE=rust_sessions
-SESSION_COOKIE=cookie_jar_rust_session
+SESSION_TABLE=go_sessions
+SESSION_COOKIE=cookie_jar_go_session
 SESSION_SECURE_COOKIE=true
 SESSION_SAME_SITE=lax
 SESSION_LIFETIME=120
@@ -169,7 +164,7 @@ No se añaden migraciones, procesos ni permisos de escritura para SSR. Las inter
 el login y las subidas siguen necesitando JavaScript del navegador; SSR no es una versión
 sin JavaScript ni cambia lo que Snapshooter debe respaldar.
 
-**Directorio de trabajo:** Laravel Rust 0.1.4 lee `.env` desde el cwd, no desde `APP_BASE_PATH`. Ejecuta los comandos desde la release correspondiente. `APP_BASE_PATH` resuelve assets/storage pero no sustituye ese `cd`; ejecutarlos como `www-data` heredando `/root` falla por permisos. systemd ya fija `WorkingDirectory` correctamente.
+**Directorio de trabajo:** ejecuta los comandos desde la release correspondiente y fija `APP_BASE_PATH` para resolver la configuración y el almacenamiento. systemd fija ambos.
 
 `TRUSTED_PROXIES` es la IP **de origen que ve la VM**, por LAN o Tailscale, no la IP del visitante ni necesariamente la IP WAN. Acepta una lista separada por comas o CIDR estrechos. No uses `*`. Sin este ajuste Laravel ignoraría los encabezados de HTTPS/IP del proxy. En producción el framework también comprueba el Host contra `APP_URL`.
 
@@ -190,12 +185,12 @@ No hay servidor SQLite que instalar/activar ni usuario SQL. El servicio usa la i
 ```sh
 cd /srv/cookie-jar/current
 sudo test -e /srv/cookie-jar/shared/storage/app/database.sqlite || sudo install -o www-data -g www-data -m 0600 /dev/null /srv/cookie-jar/shared/storage/app/database.sqlite
-sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar migrate --force
-sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar migrate:status
+sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar go:migrate --force
+sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/current /srv/cookie-jar/current/cookie-jar go:migrate:status
 sudo -u www-data -g www-data sqlite3 /srv/cookie-jar/shared/storage/app/database.sqlite 'PRAGMA integrity_check;'
 ```
 
-Se crean `users`, `jars`, `jar_images`, `rust_sessions` y el registro de migraciones. La primera subida crea el frasco `cookies`. Las migraciones son forward-only; **no ejecutes `migrate:fresh`**, que elimina datos. No se requiere seeder adicional ni `storage:link`.
+Se crean `users`, `jars`, `jar_images`, `go_sessions` y `go_migrations`. La primera subida crea el frasco `cookies`. Las migraciones son forward-only; **no ejecutes `migrate:fresh`**, que elimina datos. No se requiere seeder adicional ni `storage:link`.
 
 Crear la cuenta, desde Bash en la VM. Introduce la contraseña acordada guardada en 1Password; `read -s` no la muestra ni la deja en el historial:
 
@@ -273,14 +268,7 @@ y licencia, no el ELF de Sockudo. Auto-deploy ejecuta el instalador del mismo co
 de `main` por un canal separado del tar, antes de la pausa de HTTP. La VM no necesita
 tener Sockudo ni un helper actualizado antes del push (ver [AUTO_DEPLOY.md](AUTO_DEPLOY.md)).
 
-La aplicación registra `SockudoServiceProvider` del SDK oficial
-[`sockudo-laravel-rust` 0.2.0](https://github.com/sockudo/sockudo/tree/59273366f71c853d528a64678ef3a6059a1c7309/server-sdks/sockudo-laravel-rust),
-fijado al commit `59273366f71c853d528a64678ef3a6059a1c7309` en Cargo.toml/lock.
-El crate aún no aparece en crates.io en la consulta realizada; el build descarga
-ese commit por HTTPS de GitHub, incluido su cliente `sockudo-http` 2.2.0 del mismo
-repositorio. `--locked` conserva la revisión; no seguir `master` ni ejecutar un
-`cargo update` como parte de un deploy. El SDK y el servidor 5.3.0 tienen versiones
-independientes. El SDK registra configuración, cliente y conexión de broadcasting;
+La aplicación usa directamente el cliente de `sockudo-laravel-go` fijado en `go.mod` para autorizar canales y publicar eventos. El SDK y el servidor 5.3.0 tienen versiones independientes. El cliente
 no instala ni supervisa el servidor. Echo sigue usando su transporte Pusher compatible,
 sin activar V2 ni tokens de capacidad para esta galería privada.
 
@@ -461,7 +449,7 @@ no es inmediata; ver límites del [PoC](SOCKUDO_POC.md).
 ```sh
 sudo systemctl stop cookie-jar
 cd /srv/cookie-jar/releases/<RELEASE_NUEVA>
-sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/releases/<RELEASE_NUEVA> /srv/cookie-jar/releases/<RELEASE_NUEVA>/cookie-jar migrate --force
+sudo -u www-data -g www-data env APP_BASE_PATH=/srv/cookie-jar/releases/<RELEASE_NUEVA> /srv/cookie-jar/releases/<RELEASE_NUEVA>/cookie-jar go:migrate --force
 sudo ln -s /srv/cookie-jar/releases/<RELEASE_NUEVA> /srv/cookie-jar/current.new
 sudo mv -Tf /srv/cookie-jar/current.new /srv/cookie-jar/current
 sudo systemctl start cookie-jar

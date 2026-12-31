@@ -87,13 +87,13 @@ unpack() {
         seen[$name]=1
         [[ $member != */ ]] || continue
         case "$name" in
-            cookie-jar|AGENTS.md|.env.example|public/favicon.ico|public/robots.txt|resources/views/app.html|public/build/*|docs/*)
+            cookie-jar|AGENTS.md|.env.example|public/favicon.ico|public/robots.txt|public/build/*|docs/*)
                 printf '%s\n' "$member" >> "$stage/runtime" ;;
         esac
     done < "$stage/members"
     tar -xzf "$stage/package.tar.gz" -C "$release" --no-same-owner --no-same-permissions \
         --no-recursion --verbatim-files-from -T "$stage/runtime"
-    [[ -f $release/cookie-jar && -f $release/resources/views/app.html ]]
+    [[ -f $release/cookie-jar && -f $release/public/build/manifest.json ]]
     jq -er '.["resources/js/app.js"] | .file, (.css // [])[]' \
         "$release/public/build/manifest.json" > "$stage/assets"
     mapfile -t assets < "$stage/assets"
@@ -179,7 +179,7 @@ apply() {
         --property=PrivateTmp=true --property=RuntimeMaxSec=300 --property=TimeoutStopSec=30 \
         --property=KillMode=control-group --property=StandardOutput=null --property=StandardError=null \
         "--property=ReadWritePaths=$root/shared/storage" "--property=WorkingDirectory=$release" \
-        "--setenv=APP_BASE_PATH=$release" "$release/cookie-jar" migrate --force
+        "--setenv=APP_BASE_PATH=$release" "$release/cookie-jar" go:migrate --force
     switch_release "$release"
     systemctl reset-failed cookie-jar
     systemctl start cookie-jar

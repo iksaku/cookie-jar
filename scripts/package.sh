@@ -2,17 +2,25 @@
 set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
-npm ci
-npm run build
-cargo build --release --locked
+if [[ ${1:-} != --built ]]; then
+    npm ci --prefer-offline --no-audit --no-fund
+    npm run build
+    CGO_ENABLED=1 CC=clang-21 CXX=clang++-21 CGO_CXXFLAGS='-O2 -g0 -nostdinc++' \
+        go build -mod=readonly -trimpath -ldflags='-s -w' -o target/release/cookie-jar .
+fi
+go version -m target/release/cookie-jar | grep -F 'go.laravel.com' >/dev/null
 bundle=target/package
 rm -rf "$bundle"
-mkdir -p "$bundle/resources/views" "$bundle/public" "$bundle/deploy" "$bundle/docs" "$bundle/bin"
+mkdir -p "$bundle/public" "$bundle/deploy" "$bundle/docs" "$bundle/bin" "$bundle/docs/licenses"
 install -m 0755 target/release/cookie-jar "$bundle/cookie-jar"
 install -m 0755 bin/cookie-jar-clean-slate "$bundle/bin/"
 cp -R public/build "$bundle/public/"
 cp public/favicon.ico public/robots.txt "$bundle/public/"
-cp resources/views/app.html "$bundle/resources/views/"
+while read -r module source; do
+    for notice in "$source"/LICENSE* "$source"/COPYING* "$source"/NOTICE*; do
+        [[ ! -f "$notice" ]] || cp "$notice" "$bundle/docs/licenses/${module//\//_}-$(basename "$notice")"
+    done
+done < <(go list -mod=readonly -deps -f '{{with .Module}}{{.Path}} {{.Dir}}{{end}}' . | sort -u)
 cp deploy/cookie-jar.service deploy/cookie-jar-firewall.service deploy/firewall.nft "$bundle/deploy/"
 cp deploy/cookie-jar-sockudo.service deploy/sockudo.LICENSE "$bundle/deploy/"
 install -m 0755 deploy/install-sockudo "$bundle/deploy/"

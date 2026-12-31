@@ -4,10 +4,8 @@ Los pushes a cualquier rama y los PR (incluidos los de forks) ejecutan CI si al 
 un archivo queda fuera de `paths-ignore` en `.github/workflows/ci.yml`. El propio workflow
 siempre activa CI. Los cambios a `docs/*.md`, `AGENTS.md` y `.env.example` llegan a la VM
 con el siguiente despliegue, sin activarlo por sí solos. Solo los pushes a `main` de
-`iksaku/cookie-jar`, directos o por merge de PR, continúan con **empaquetado → deploy**
-si CI pasa. Todo está en un único workflow, `.github/workflows/ci.yml`, con jobs
-`checks`, `package` y `deploy`, sin llamadas a otros workflows ni trigger manual.
-Los PR y forks nunca empaquetan ni despliegan. Se usa `pull_request`, no
+`iksaku/cookie-jar`, directos o por merge de PR, continúan con **deploy** si CI pasa.
+`checks` prueba y empaqueta la aplicación también en ramas y PR. Solo `deploy` tiene acceso al entorno de producción. Se usa `pull_request`, no
 `pull_request_target`, sin secretos ni OIDC en CI; GitHub puede exigir aprobación
 para ejecutar workflows de colaboradores externos según sus políticas de forks.
 No hay interruptor de auto-deploy, aprobación manual por ejecución, `workflow_dispatch`
@@ -38,10 +36,7 @@ Alternativas descartadas:
   Tailscale SSH. `tailscale ssh` verifica estrictamente las host keys distribuidas
   por el control plane; no usamos `ssh-keyscan`, TOFU ni `StrictHostKeyChecking=no`.
 
-Se usan seis actions distintas: checkout, setup-node, cache y upload/download-artifact
-de GitHub, y la de Tailscale, todas fijadas a SHA completo. La caché existente solo
-se usa en `checks`, no en el paquete de producción. No hay action SSH/SCP, servicio
-de secretos ni action de Rust.
+Se usan checkout, setup-node, setup-go, upload/download-artifact y Tailscale, todas fijadas a SHA completo. `checks` reutiliza las cachés de Go y npm en el mismo runner que genera el paquete.
 CI y build solo tienen `contents: read`; únicamente el job `deploy`
 recibe además `id-token: write`. No necesita `contents: write`,
 `packages: write`, `actions: write` ni `deployments: write` explícitos.
@@ -189,25 +184,11 @@ no introducir un PAT silenciosamente.
 
 ## Build repetible y transacción de entrega
 
-El job compila en la imagen oficial Rust **1.100.1 sobre Debian 13 amd64**, fijada al
-digest de su manifest amd64; no compila en Ubuntu para adivinar compatibilidad de
-glibc. Node **24.23.0**, `Cargo.lock`, `package-lock.json` y actions también están
-fijados. Usa `scripts/package.sh`, sin otra definición de assets/vista ni SSR.
-En el único workflow `ci.yml`, las pruebas están en el job `checks`:
-`package` depende de `checks` y `deploy` depende de `package`. Si CI falla o se cancela,
-no hay empaquetado ni despliegue. Ambos jobs además exigen evento `push`, ref
-`refs/heads/main` y repositorio `iksaku/cookie-jar`; las demás ramas/forks solo hacen CI.
-No se duplican suites ni se añadieron tests. Revisa `ldd` y falla
-si falta una biblioteca. No usa `target-cpu=native` ni cachés de PR.
+`checks` usa Ubuntu 24.04 amd64, Go 1.27.5, Clang 21 y Node 24. Compila Vue una vez, ejecuta las pruebas y reutiliza los módulos compilados con `-trimpath`. `scripts/package.sh --built` empaqueta el binario y los assets del mismo job. `scripts/smoke-release.sh` extrae el tar y prueba el servidor sin usar datos reales. Verifica el paquete en Debian 13 antes del primer cambio de runtime. El helper exige `go:migrate --force`; no lo uses con el paquete Rust.
 
 El tar normaliza orden, propietario, timestamps y cabecera gzip. Esto hace repetible
 el empaquetado de un payload idéntico, **no promete builds bit-a-bit idénticos**:
-el compilador puede incorporar rutas/metadatos. El digest del contenedor y lockfiles fijan la plataforma
-y dependencias de aplicación; registrar cualquier actualización de pins en revisión.
-La validación local confirmó esta distinción: recompilar produjo binarios con hashes
-distintos; reempaquetar el mismo payload sí conservó exactamente el SHA256 del tar.
-No se ha determinado el origen de la variación del binario ni se presenta como
-reproducibilidad bit a bit verificada.
+el compilador puede incorporar rutas/metadatos. Revisa los cambios en `go.mod`, `go.sum` y `package-lock.json`.
 El artefacto GitHub se conserva siete días y viaja entre jobs del **mismo run**, no
 se descarga de un run ajeno ni se publica como release pública. En este repo público,
 no considerarlo un almacén confidencial: nunca contiene configuración o datos privados.

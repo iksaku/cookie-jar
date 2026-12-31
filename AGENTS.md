@@ -1,10 +1,19 @@
 # Cookie Jar · guía para agentes
 
-- La aplicación usa Laravel Rust beta, Inertia/Vue, SQLite y fotos privadas en disco local. En la VM, la raíz de la aplicación es `/srv/cookie-jar/current`.
+- La aplicación usa Laravel Go, Inertia/Vue, SQLite y fotos privadas en disco local. En la VM, la raíz de la aplicación es `/srv/cookie-jar/current`.
 - Antes de administrar la VM, configuración, servicio, compilación, migraciones o backups, lee y sigue [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 - Consulta [docs/VERIFICATION.md](docs/VERIFICATION.md) para conocer las pruebas realizadas, el despliegue y los límites pendientes. No confundas las pruebas con fixtures con una restauración real de Snapshooter.
 
-## Estructura del proyecto
+## Laravel Go
+
+- `main.go` incorpora la vista y el renderer Vue. `internal/cookiejar/` contiene configuración, rutas, handlers y comandos; `internal/realtime/` usa Sockudo y `internal/ssr/` usa V8.
+- Consulta `$(go env GOPATH)/pkg/mod/go.laravel.com@v0.7.0/docs`. Usa `go:migrate` y `go:migrate:status` para no modificar el registro histórico de Rust.
+- Ejecuta `npm ci && npm run build` antes de Go. Usa `export CC=clang-21 CXX=clang++-21 CGO_CXXFLAGS='-O2 -g0 -nostdinc++' CGO_ENABLED=1`, `go test -trimpath ./...`, `go vet -trimpath ./...` y `gofmt`. No ejecutes compilaciones Go simultáneas en orbs pequeños.
+- `bash scripts/package.sh` compila la entrega y `bash scripts/smoke-release.sh` la prueba con SQLite temporal.
+
+## Implementación Rust de respaldo
+
+Las instrucciones de Rust y sus skills solo aplican al trabajar en el respaldo. La aplicación Go comparte el frontend Vue y las pruebas operativas.
 
 - `src/lib.rs`: configuración de `Application`, migraciones, autenticación, routing y middleware.
 - `src/http/mod.rs`: rutas y `HandleInertiaRequests`; `src/http/auth.rs` y `src/http/photos.rs`: handlers por recurso.

@@ -23,38 +23,38 @@ concurrency:
 
 jobs:
   checks:
-    name: Rust demo and tests
+    name: Laravel Go release
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 15
     env:
-      CARGO_TERM_COLOR: always
-      CARGO_BUILD_JOBS: 2
+      CGO_ENABLED: '1'
+      CC: clang-21
+      CXX: clang++-21
+      CGO_CXXFLAGS: -O2 -g0 -nostdinc++
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
 
-      - name: Install system dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config sqlite3
-
-      - name: Install pinned Rust toolchain
-        run: rustup show active-toolchain
-
-      - name: Check Rust formatting
-        run: cargo fmt --all -- --check
-
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.5'
+          cache-dependency-path: go.sum
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
           cache: npm
 
-      - name: Install locked frontend dependencies
-        run: npm ci
+      - name: Install V8 compiler
+        run: bash scripts/install-clang.sh
+
+      - name: Check Go formatting
+        run: |
+          files=$(gofmt -l ./*.go internal)
+          if [[ -n $files ]]; then echo "$files"; exit 1; fi
 
       - name: Build browser assets and embedded SSR bundle
-        run: npm run build
+        run: npm ci --prefer-offline --no-audit --no-fund && npm run build
 
       - name: Test Vue uploads and hydration
         env:
@@ -65,69 +65,16 @@ jobs:
       - name: Test isolated operational tools
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
 
-      - name: Cache Rust dependencies and build artifacts
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            ~/.cargo/build/laravel-rust
-            target/debug
-          # Keep runner, container and compiler settings isolated across fallbacks.
-          key: rust-checks-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-          restore-keys: |
-            rust-checks-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-
-
-      - name: Lint Rust targets
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Test Rust HTTP flows
-        run: cargo test --locked
-
-      - name: Build Rust executable
-        run: cargo build --locked
-
-  package:
-    needs: checks
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'iksaku/cookie-jar'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    container:
-      # Official Rust 1.100.1, Debian 13, linux/amd64 manifest (not the mutable tag).
-      image: rust:1.100.1-trixie@sha256:93e5c1d19bd4c5af43700bb09111ce7de1f34e1658ce9a6ecb31c1e3054532c0
-    env:
-      CARGO_BUILD_JOBS: 2
-      CARGO_TERM_COLOR: always
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Check build platform
-        run: |
-          test "$(dpkg --print-architecture)" = amd64
-          test "$(. /etc/os-release; echo "$VERSION_ID")" = 13
-          test "$(rustc --version | cut -d' ' -f2)" = 1.100.1
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.23.0'
-      - name: Cache Rust release dependencies and build artifacts
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          # This image uses CARGO_HOME=/usr/local/cargo, not $HOME/.cargo.
-          path: |
-            /usr/local/cargo/registry
-            /usr/local/cargo/git
-            /usr/local/cargo/build/laravel-rust
-            target/release
-          key: rust-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-${{ hashFiles('Cargo.toml', 'Cargo.lock') }}
-          restore-keys: |
-            rust-release-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}-
-      - name: Build and package the release
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          bash scripts/package.sh
-          ldd target/release/cookie-jar
-          ! ldd target/release/cookie-jar | grep 'not found'
+      - name: Test HTTP, SQLite, Sockudo and embedded V8
+        run: go test -mod=readonly -trimpath -count=1 ./...
+      - name: Vet Go packages
+        run: go vet -mod=readonly -trimpath ./...
+      - name: Compile release with tested dependencies
+        run: go build -mod=readonly -trimpath -ldflags='-s -w' -o target/release/cookie-jar .
+      - name: Package release
+        run: bash scripts/package.sh --built
+      - name: Test extracted release
+        run: bash scripts/smoke-release.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: cookie-jar-${{ github.sha }}
@@ -137,7 +84,7 @@ jobs:
           compression-level: 0
 
   deploy:
-    needs: package
+    needs: checks
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'iksaku/cookie-jar'
     runs-on: ubuntu-24.04
     timeout-minutes: 35

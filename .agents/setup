@@ -8,7 +8,7 @@ step() { printf '[setup +%ss] %s\n' "$SECONDS" "$*"; }
 
 step 'Checking system build and test tools'
 packages=()
-for package in build-essential pkg-config ca-certificates curl xz-utils sqlite3 python3; do
+for package in build-essential gpg ca-certificates curl xz-utils sqlite3 python3; do
     if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
         packages+=("$package")
     fi
@@ -39,14 +39,21 @@ if [[ $(tailscale version 2>/dev/null | head -n1) != "$ts_version" ||
     sudo install -m 0755 "$downloads/tailscale" "$downloads/tailscaled" /usr/local/bin/
 fi
 
-step 'Installing the pinned Rust toolchain'
-export PATH="$HOME/.cargo/bin:$PATH"
-if ! command -v rustup >/dev/null 2>&1; then
-    curl --compressed --fail --silent --show-error --location https://sh.rustup.rs -o "$downloads/rustup.sh"
-    sh "$downloads/rustup.sh" -y --profile minimal --default-toolchain none
+step 'Checking Go and Clang for embedded V8'
+if [[ $(go version 2>/dev/null) != 'go version go1.27.5 '* ]]; then
+    arch=$(dpkg --print-architecture)
+    case "$arch" in
+        amd64) checksum=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;;
+        arm64) checksum=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;;
+        *) printf 'Unsupported Go architecture\n' >&2; exit 1 ;;
+    esac
+    curl --compressed -fsSL "https://go.dev/dl/go1.27.5.linux-$arch.tar.gz" -o "$downloads/go.tgz"
+    printf '%s  %s\n' "$checksum" "$downloads/go.tgz" | sha256sum --check -
+    sudo mkdir -p /usr/local/go1.27.5
+    sudo tar -xzf "$downloads/go.tgz" -C /usr/local/go1.27.5 --strip-components=1
+    sudo ln -sf /usr/local/go1.27.5/bin/{go,gofmt} /usr/local/bin/
 fi
-# Rustup installs the version and components declared in rust-toolchain.toml.
-rustup show active-toolchain
+bash scripts/install-clang.sh
 
 step 'Checking Node compatibility'
 if ! command -v npm >/dev/null 2>&1 || ! node -e '
@@ -65,32 +72,10 @@ if ! command -v npm >/dev/null 2>&1 || ! node -e '
     sudo tar -xJf "$downloads/$archive" -C /usr/local --strip-components=1
 fi
 
-step 'Downloading locked dependencies (without a full Rust compilation)'
-host=$(rustc -vV | sed -n 's/^host: //p')
-cargo fetch --locked --target "$host"
-
-# Cargo fetch skips the native archive that v8's build script needs even offline.
-v8_id=$(cargo pkgid --locked --offline v8)
-tag="v${v8_id##*@}"
-step "Checking Rusty V8 $tag for $host"
-case "$tag/$host" in
-    v158.0.0/x86_64-unknown-linux-gnu) checksum=b89ed93ae31c4ba66b3660b736df2a27f8e9382dceec70126f15b6b55f56bf07 ;;
-    v158.0.0/aarch64-unknown-linux-gnu) checksum=eaead801da73844edbf58aa0da8ff9bb82be4c27b4fc8a1f4342070e0c4ee5d0 ;;
-    *) printf 'Missing Rusty V8 archive checksum for %s/%s in .agents/setup\n' "$tag" "$host" >&2; exit 1 ;;
-esac
-# Match the crate's escaped <tag>/<filename> cache key.
-asset="$tag/librusty_v8_release_${host}.a.gz"
-cache="${CARGO_HOME:-$HOME/.cargo}/.rusty_v8"
-archive="$cache/${asset//[^a-zA-Z0-9]/_}"
-if [[ ! -f "$archive" ]] || ! printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status -; then
-    mkdir -p "$cache"
-    curl --compressed --fail --silent --show-error --location "https://github.com/denoland/rusty_v8/releases/download/$asset" -o "$downloads/v8.a.gz"
-    printf '%s  %s\n' "$checksum" "$downloads/v8.a.gz" | sha256sum --check -
-    mv -- "$downloads/v8.a.gz" "$archive"
-fi
-
 step 'Installing frontend dependencies'
 npm ci --prefer-offline --no-audit --no-fund
 step 'Building frontend assets'
 npm run build
+step 'Downloading only the Go modules used on this platform'
+CC=clang-21 CXX=clang++-21 CGO_CXXFLAGS='-O2 -g0 -nostdinc++' go list -mod=readonly -deps -test ./... >/dev/null
 step 'Ready: toolchains, dependency caches and frontend assets can be snapshotted'
