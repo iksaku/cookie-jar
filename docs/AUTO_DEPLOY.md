@@ -1,6 +1,9 @@
 # Auto-deploy después de CI
 
-Cada push a cualquier rama y cada PR (incluidos PR de forks) ejecutan CI. Solo los pushes a `main` de
+Los pushes a cualquier rama y los PR (incluidos los de forks) ejecutan CI si al menos
+un archivo queda fuera de `paths-ignore` en `.github/workflows/ci.yml`. El propio workflow
+siempre activa CI. Los cambios a `docs/*.md`, `AGENTS.md` y `.env.example` llegan a la VM
+con el siguiente despliegue, sin activarlo por sí solos. Solo los pushes a `main` de
 `iksaku/cookie-jar`, directos o por merge de PR, continúan con **empaquetado → deploy**
 si CI pasa. Todo está en un único workflow, `.github/workflows/ci.yml`, con jobs
 `checks`, `package` y `deploy`, sin llamadas a otros workflows ni trigger manual.
@@ -219,9 +222,11 @@ Antes de tocar el servicio comprueba que el SHA sigue en `main`, el contador de 
 attempt no retrocede y no hay bloqueo de recuperación. GitHub separa concurrency por
 rama: en `main` no cancela ejecuciones activas; en otras ramas reemplaza CI obsoleto.
 El orden de pendientes no es una garantía, por eso hay defensas
-también en la VM. Revalida `main` tras preparar la release y tras el backup. Un push
-que llega **después** del último check no cancela la transacción ya iniciada; el nuevo
-run la sigue. Una entrega antigua nunca reemplaza a otra de contador más reciente.
+también en la VM. Revalida `main` tras preparar la release y tras el backup. Si un push
+sin cambios relevantes adelanta `main` antes de una validación del SHA, puede detener
+el despliegue anterior sin iniciar otro. El siguiente push que active CI incluirá esos cambios.
+Un push que llega **después** del último check no cancela la transacción ya iniciada.
+Una entrega antigua nunca reemplaza a otra de contador más reciente.
 
 Con la app detenida, copia `storage` a un conjunto privado nuevo en
 `backup-staging/gh-<run>-<attempt>-<sha>/storage`, usando `sqlite3 .backup` (API de backup de SQLite)

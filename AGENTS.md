@@ -13,7 +13,7 @@
 - `src/config.rs`: configuración de la aplicación.
 - `src/console.rs`: comandos de consola.
 - `src/testing.rs`: configuración aislada de las pruebas Rust.
-- `database/migrations/`: migraciones Rust compiladas en el binario; `database/legacy-php/` es solo referencia histórica.
+- `database/migrations/`: migraciones Rust compiladas en el binario.
 - `resources/js/app.js`, `resources/js/pages/*.vue` y `resources/js/components/`: frontend Inertia/Vue en JavaScript, no React/TypeScript.
 - `resources/css/app.css` y `resources/views/app.html`: Tailwind y vista raíz.
 - `tests/flows.rs`, `tests/ssr.rs`, `tests/frontend/` y `tests/test_*.py`: pruebas HTTP, SSR/hidratación, Vue y herramientas operativas.

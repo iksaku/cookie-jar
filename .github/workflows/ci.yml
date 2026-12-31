@@ -3,7 +3,15 @@ name: CI and deploy
 on:
   push:
     branches: ['**']
+    paths-ignore: &ignored-paths
+      - '**/*.md'
+      - '**/.gitignore'
+      - '.editorconfig'
+      - '.env.example'
+      - '.agents/**'
+      - '.amp/**'
   pull_request:
+    paths-ignore: *ignored-paths
 
 permissions:
   contents: read

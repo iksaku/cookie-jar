@@ -65,11 +65,12 @@ python3 -m unittest discover -s tests -p 'test_*.py' -v
 
 Los tests Rust usan SQLite en memoria con migraciones y almacenamiento fake, sin requerir `.env`; las pruebas Python solo usan directorios temporales. La prueba de limpieza manual requiere Bash, `readlink` y la utilidad `sqlite3`; sustituye únicamente systemd, sin actuar sobre el servicio real. Ninguno ejecuta respaldos ni restauraciones en un servidor real.
 
-GitHub Actions ejecuta estas comprobaciones en cada push a cualquier rama y en PR
-(incluidos los de forks), además
-de `cargo fmt --all -- --check` y `cargo build --locked`. CI usa Ubuntu 24.04, el Rust
+GitHub Actions ejecuta estas comprobaciones, `cargo fmt --all -- --check` y `cargo build --locked`
+en pushes a cualquier rama y en PR (incluidos los de forks). Se omite CI si solo cambian
+archivos Markdown, `.gitignore`, `.editorconfig`, `.env.example` o archivos de `.agents/`
+y `.amp/`. CI usa Ubuntu 24.04, el Rust
 fijado en `rust-toolchain.toml` y Node 24 LTS, con dependencias de los lockfiles. No necesita
-secretos ni acceso a la VM. Todo está en `.github/workflows/ci.yml`: en cada push a
+secretos ni acceso a la VM. Todo está en `.github/workflows/ci.yml`: si CI se activa en un push a
 `main`, solo si pasa el job `checks`, compila/empaqueta en Debian 13 amd64 y despliega automáticamente,
 sin variable de activación ni aprobación por ejecución. PR, forks y otras ramas
 nunca empaquetan ni despliegan. Antes de incorporar el
@@ -108,7 +109,7 @@ Conserva el archivo SQLite, las tablas de usuarios/sesiones/migraciones, contras
 
 ## Esquema anterior
 
-Las migraciones PHP originales están en `database/legacy-php/` únicamente como referencia. Las Rust conservan los nombres históricos de creación de `users`, `jars` y `jar_images`; agregan `user_id` nullable, `disk` y un índice de orden. Las fotos nuevas siempre reciben propietario. Las antiguas eran compartidas y permanecen sin dueño, invisibles hasta asignarlas explícitamente tras revisar su procedencia. `rust_sessions` evita reutilizar payloads PHP incompatibles.
+Las migraciones Rust conservan los nombres históricos de creación de `users`, `jars` y `jar_images`; agregan `user_id` nullable, `disk` y un índice de orden. Las fotos nuevas siempre reciben propietario. Las antiguas eran compartidas y permanecen sin dueño, invisibles hasta asignarlas explícitamente tras revisar su procedencia. `rust_sessions` evita reutilizar payloads PHP incompatibles.
 
 Esta entrega crea una SQLite nueva; no convierte automáticamente una base PostgreSQL/MySQL anterior. Si se necesita importar datos, hazlo primero sobre una copia: conserva IDs, hashes Bcrypt, fechas y rutas; ajusta las secuencias/IDs y el registro `migrations` según los archivos de origen. Verifica cada referencia a archivo. El código no utiliza las antiguas columnas de Jetstream ni ofrece 2FA, API tokens o perfiles. No apuntes al origen PHP esperando una conversión automática.
 

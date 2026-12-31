@@ -6,8 +6,8 @@ El acceso de administración está verificado mediante Tailscale SSH como `root`
 
 El [auto-deploy preparado para GitHub Actions](AUTO_DEPLOY.md) usa una identidad OIDC
 de GitHub independiente y Tailscale SSH directamente como `root`, sin cuenta adicional
-ni sudoers. Cada push a `main` despliega automáticamente después de CI; no requiere
-interruptor ni aprobación por ejecución. Preparar la configuración antes de incorporar
+ni sudoers. Cuando un push a `main` activa CI y pasa las pruebas, GitHub Actions despliega
+automáticamente sin interruptor ni aprobación por ejecución. Preparar la configuración antes de incorporar
 el workflow. No sustituye los procedimientos de recuperación de esta guía.
 
 ## 1. Qué compilar y qué subir
