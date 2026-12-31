@@ -28,7 +28,8 @@ func FromEnv(env *config.Env) (Config, error) {
 	}
 	conn := sockudo.ConnectionConfig{
 		AppID: env.String("SOCKUDO_APP_ID", ""), Key: env.String("SOCKUDO_APP_KEY", ""), Secret: env.String("SOCKUDO_APP_SECRET", ""),
-		Host: env.String("SOCKUDO_HOST", "127.0.0.1"), Port: env.Int("SOCKUDO_PORT", 8080), Scheme: env.String("SOCKUDO_SCHEME", "http"), Timeout: time.Second,
+		Host: env.String("SOCKUDO_HOST", "127.0.0.1"), Port: env.Int("SOCKUDO_PORT", 8080), Scheme: env.String("SOCKUDO_SCHEME", "http"),
+		Timeout: time.Duration(env.Int("SOCKUDO_TIMEOUT", 1)) * time.Second,
 	}
 	port := env.Int("SOCKUDO_PUBLIC_PORT", 8080)
 	if port < 1 || port > 65535 {

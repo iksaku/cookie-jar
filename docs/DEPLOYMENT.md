@@ -44,7 +44,7 @@ El script compila Vue y Go y genera `target/cookie-jar-linux-amd64.tar.gz` con e
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y ca-certificates libgcc-s1 libc6 libssl3t64 zlib1g libzstd1 sqlite3 jq curl tar nftables bash coreutils util-linux
+sudo apt-get install -y ca-certificates libgcc-s1 libc6 libstdc++6 libssl3t64 zlib1g libzstd1 sqlite3 jq curl tar nftables bash coreutils util-linux
 ```
 
 El agente de despliegue debe comprobar y preparar **usuario y grupo por nombre**, sin fijar UID/GID. Ejecuta este bloque idempotente antes de crear permisos. Si NSS falla, encuentra una cuenta privilegiada o un shell de login, informa del conflicto y no modifica la cuenta existente:
@@ -414,7 +414,7 @@ y no cachear auth/fotos. Como Caddy está en otro equipo, loopback:8080 no sirve
 los valores de arriba usan LAN y firewall limitado a Caddy. Si no confías en esa LAN,
 elige Tailscale o TLS interno verificado antes de activar, no abras 8080 a Internet.
 
-**Assets e imágenes:** Laravel Rust sirve `public/build/assets/...` desde `public`, carga el manifest y renderiza `resources/views/app.html`. Todas las rutas se envían al mismo upstream. Una imagen usa URL `/photos/42`; su ruta interna puede ser `shared/storage/app/private/jars/cookies/1/<aleatorio>.jpg`. La ruta verifica sesión y `user_id` y luego transmite el archivo. **No uses `root`/`file_server` para `storage`, alias a fotos o `storage:link`**: saltarían la autorización. El mount local del framework es privado y requiere firma; la galería no depende de él. No pongas una caché pública delante de `/photos`, `/dashboard`, `/login` o respuestas con cookies. Si añades un límite de cuerpo en Caddy, debe permitir al menos 11 MiB por petición; Laravel acepta 16 MiB de formulario y valida 10 MiB de imagen.
+**Assets e imágenes:** Laravel Go sirve `public/build/assets/...` desde `public`, carga el manifest y renderiza la vista embebida. Todas las rutas se envían al mismo upstream. Una imagen usa URL `/photos/42`; su ruta interna puede ser `shared/storage/app/private/jars/cookies/1/<aleatorio>.jpg`. La ruta verifica sesión y `user_id` y luego transmite el archivo. **No uses `root`/`file_server` para `storage`, alias a fotos o `storage:link`**: saltarían la autorización. No pongas una caché pública delante de `/photos`, `/dashboard`, `/login` o respuestas con cookies. Si añades un límite de cuerpo en Caddy, debe permitir al menos 11 MiB por petición; Laravel acepta 16 MiB de formulario y valida 10 MiB de imagen.
 
 ## 8. Comprobaciones después de instalar
 

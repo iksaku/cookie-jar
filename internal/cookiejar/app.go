@@ -44,7 +44,7 @@ func (u User) AuthRememberToken() string {
 func Options(bundle string, views fs.FS) (laravel.Options, func(), error) {
 	base := os.Getenv("APP_BASE_PATH")
 	if base == "" {
-		base = "."
+		base = config.Root()
 	}
 	env := config.ReadEnv(base)
 	live, err := realtime.FromEnv(env)
@@ -61,7 +61,7 @@ func Options(bundle string, views fs.FS) (laravel.Options, func(), error) {
 			cfg.Session.Table = "go_sessions"
 			cfg.Session.Cookie = "cookie_jar_go_session"
 			cfg.Database.Default = ""
-			// This trial publishes through the official Sockudo SDK directly.
+			// Publish through the official Sockudo SDK directly.
 			cfg.Broadcasting.Connection = "discard"
 			cfg.Inertia.SSR = false // The root view calls embedded V8, never an HTTP SSR server.
 			cfg.App.Debug = false   // Embedded Go views must not load the Rust template from disk.
@@ -104,7 +104,7 @@ func Options(bundle string, views fs.FS) (laravel.Options, func(), error) {
 	}
 	if err := env.Err(); err != nil {
 		renderer.Close()
-		return laravel.Options{}, nil, fmt.Errorf("trial configuration: %w", err)
+		return laravel.Options{}, nil, fmt.Errorf("cookie jar configuration: %w", err)
 	}
 	return options, renderer.Close, nil
 }

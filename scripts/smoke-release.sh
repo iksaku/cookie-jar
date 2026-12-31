@@ -8,21 +8,24 @@ cleanup() {
     rm -rf -- "$root"
 }
 trap cleanup EXIT
-tar -xzf target/cookie-jar-linux-amd64.tar.gz -C "$root"
-cd "$root"
-test ! -e .env && test ! -e storage
-mkdir -p storage/app/private
-cp .env.example .env
+mkdir -p "$root/release" "$root/shared/storage/app/private"
+tar -xzf target/cookie-jar-linux-amd64.tar.gz -C "$root/release"
+cd "$root/release"
+test ! -e .env
+test ! -e storage
+ln -s "$root/shared/storage" storage
+cp .env.example "$root/shared/app.env"
+ln -s "$root/shared/app.env" .env
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
 url=http://127.0.0.1:$port
-runtime=(env -i PATH=/usr/bin:/bin APP_BASE_PATH="$root" APP_URL="$url" SERVER_PORT="$port" APP_KEY="base64:$(openssl rand -base64 32)")
+runtime=(env -i PATH=/usr/bin:/bin APP_BASE_PATH="$PWD" APP_URL="$url" SERVER_PORT="$port" APP_KEY="base64:$(openssl rand -base64 32)")
 "${runtime[@]}" ./cookie-jar go:migrate --force
 password=$(openssl rand -hex 16)
 "${runtime[@]}" DEMO_PASSWORD="$password" ./cookie-jar demo:user
 "${runtime[@]}" ./cookie-jar demo:user
 "${runtime[@]}" ./cookie-jar serve &
 server=$!
-curl -fsS --retry 5 --retry-connrefused "$url/up" -o /dev/null
+curl -fs --max-time 5 --retry 5 --retry-connrefused "$url/up" -o /dev/null
 client=(curl --max-time 10 -fsS -b cookies -c cookies)
 "${client[@]}" "$url/login" -o login.html
 grep -q 'data-server-rendered' login.html

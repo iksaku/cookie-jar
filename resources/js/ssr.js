@@ -5,7 +5,7 @@ import { renderToString } from "vue/server-renderer";
 import { createInertiaApp } from "@inertiajs/vue3";
 import options from "./inertia.js";
 
-// No @inertiajs/vue3/server: the Rust process hosts V8, not a Node HTTP server.
+// The application hosts V8 directly, without a Node HTTP server.
 globalThis.renderPage = async (page) => {
     const errors = [];
     const result = await createInertiaApp({
