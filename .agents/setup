@@ -66,7 +66,30 @@ if ! command -v npm >/dev/null 2>&1 || ! node -e '
 fi
 
 step 'Downloading locked dependencies (without a full Rust compilation)'
-cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
+host=$(rustc -vV | sed -n 's/^host: //p')
+cargo fetch --locked --target "$host"
+
+# Cargo fetch skips the native archive that v8's build script needs even offline.
+v8_id=$(cargo pkgid --locked --offline v8)
+tag="v${v8_id##*@}"
+step "Checking Rusty V8 $tag for $host"
+case "$tag/$host" in
+    v158.0.0/x86_64-unknown-linux-gnu) checksum=b89ed93ae31c4ba66b3660b736df2a27f8e9382dceec70126f15b6b55f56bf07 ;;
+    v158.0.0/aarch64-unknown-linux-gnu) checksum=eaead801da73844edbf58aa0da8ff9bb82be4c27b4fc8a1f4342070e0c4ee5d0 ;;
+    *) printf 'Missing Rusty V8 archive checksum for %s/%s in .agents/setup\n' "$tag" "$host" >&2; exit 1 ;;
+esac
+# Match the crate's escaped <tag>/<filename> cache key.
+asset="$tag/librusty_v8_release_${host}.a.gz"
+cache="${CARGO_HOME:-$HOME/.cargo}/.rusty_v8"
+archive="$cache/${asset//[^a-zA-Z0-9]/_}"
+if [[ ! -f "$archive" ]] || ! printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check --status -; then
+    mkdir -p "$cache"
+    curl --compressed --fail --silent --show-error --location "https://github.com/denoland/rusty_v8/releases/download/$asset" -o "$downloads/v8.a.gz"
+    printf '%s  %s\n' "$checksum" "$downloads/v8.a.gz" | sha256sum --check -
+    mv -- "$downloads/v8.a.gz" "$archive"
+fi
+
+step 'Installing frontend dependencies'
 npm ci --prefer-offline --no-audit --no-fund
 step 'Building frontend assets'
 npm run build
