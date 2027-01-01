@@ -32,18 +32,31 @@ func TestDeletePhoto(t *testing.T) {
 	}
 	alice, bob := login("alice@example.test"), login("bob@example.test")
 	image := webtest.FakeImage("photo", "cookie.png", 9, 5)
+	if _, err := conn.Exec(`CREATE TRIGGER reject_upload BEFORE INSERT ON jar_images BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
+		t.Fatal(err)
+	}
+	alice.Upload("/photos", nil, image).AssertStatus(500)
+	if files, err := filepath.Glob(filepath.Join(root, "private/jars/cookies/1/*")); err != nil || len(files) != 0 {
+		t.Fatalf("rolled back upload left files: %v, %v", files, err)
+	}
+	if _, err := conn.Exec("DROP TRIGGER reject_upload"); err != nil {
+		t.Fatal(err)
+	}
 	type photo struct {
 		ID  int64  `json:"id"`
 		URL string `json:"url"`
 	}
 	saved := alice.Upload("/photos", nil, image).AssertOK().JSON[photo]()
-	var path string
-	if err := conn.QueryRow("SELECT path FROM jar_images WHERE id = ?", saved.ID).Scan(&path); err != nil {
+	var path, created string
+	if err := conn.QueryRow("SELECT path,created_at FROM jar_images WHERE id = ?", saved.ID).Scan(&path, &created); err != nil {
 		t.Fatal(err)
+	}
+	if len(created) != len("2026-01-01T00:00:00.000000000+00:00") || created[10] != 'T' {
+		t.Fatalf("upload timestamp cannot sort with Rust rows: %s", created)
 	}
 	guest.Delete(saved.URL).AssertUnauthorized()
 	bob.Delete(saved.URL).AssertNotFound()
-	alice.WithHeader("Sec-Fetch-Site", "cross-site").Delete(saved.URL).AssertForbidden()
+	alice.WithHeader("Sec-Fetch-Site", "cross-site").Delete(saved.URL).AssertForbidden().AssertHeader("X-CSRF-Error", "token-mismatch")
 	alice.Get(saved.URL).AssertOK()
 	deleted := alice.WithHeader("X-Socket-ID", "123.456").Delete(saved.URL).AssertOK().JSON[map[string]int64]()
 	if len(deleted) != 1 || deleted["id"] != saved.ID {
@@ -57,7 +70,7 @@ func TestDeletePhoto(t *testing.T) {
 
 	seed := func(owner any, disk, key string) string {
 		t.Helper()
-		row, err := conn.Exec(`INSERT INTO jar_images(jar_id,user_id,disk,path,created_at) VALUES(1,?,?,?,CURRENT_TIMESTAMP)`, owner, disk, key)
+		row, err := conn.Exec(`INSERT INTO jar_images(jar_id,user_id,disk,path,created_at,updated_at) VALUES(1,?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)`, owner, disk, key)
 		if err != nil {
 			t.Fatal(err)
 		}

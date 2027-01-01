@@ -1,6 +1,7 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useHttp } from "@inertiajs/vue3";
+import { isSessionExpired } from "../session.js";
 import DeletePhoto from "./DeletePhoto.vue";
 
 const props = defineProps({ upload: Object });
@@ -54,7 +55,7 @@ onMounted(async () => {
         });
     } catch (failure) {
         status.value = "error";
-        error.value = [401, 419].includes(failure.response?.status)
+        error.value = isSessionExpired(failure.response)
             ? "Tu sesión terminó. Recarga e inicia sesión para subir la foto."
             : "No se pudo subir. Revisa tu conexión y vuelve a seleccionarla.";
     } finally {

@@ -25,11 +25,11 @@ const photo = (id) => ({
 });
 const saved = (request, image) =>
     request.resolve({ status: 200, headers: {}, data: JSON.stringify(image) });
-const failed = (request, status, errors = {}) =>
+const failed = (request, status, errors = {}, headers = {}) =>
     request.reject(
         new HttpResponseError("Upload failed", {
             status,
-            headers: {},
+            headers,
             data: JSON.stringify({ errors }),
         }),
     );
@@ -57,6 +57,28 @@ beforeEach(() => {
 afterEach(() => wrappers.splice(0).forEach((wrapper) => wrapper.unmount()));
 
 describe("gallery uploads", () => {
+    it.each([
+        [401, {}, true],
+        [403, { "x-csrf-error": "token-mismatch" }, true],
+        [403, {}, false],
+        [403, { "x-csrf-error": "other" }, false],
+    ])("handles %i with headers %j on upload and deletion", async (status, headers, expired) => {
+        const wrapper = render([photo(3)]);
+        await drop(wrapper, [file("cookie.png")]);
+        await wrapper.find(".delete-photo").trigger("click");
+        await wrapper.find(".delete-actions .primary").trigger("click");
+        failed(requests[0], status, {}, headers);
+        failed(requests[1], status, {}, headers);
+        await flushPromises();
+
+        expect(wrapper.get('.upload-card [role="alert"]').text()).toContain(
+            expired ? "Tu sesión terminó" : "No se pudo subir",
+        );
+        expect(wrapper.get('dialog [role="alert"]').text()).toContain(
+            expired ? "Tu sesión terminó" : "No se pudo confirmar",
+        );
+    });
+
     it("confirms deletion, keeps failures retryable, and removes saved uploads on live updates", async () => {
         const wrapper = render([photo(3), photo(4)]);
         const card = wrapper.find('[data-photo-id="4"]');
@@ -242,17 +264,21 @@ describe("gallery uploads", () => {
         expect(wrapper.find(".empty-state").exists()).toBe(true);
     });
 
-    it("rejects unsupported files without sending and sorts persisted photos by date then ID", async () => {
+    it("orders mixed Rust and Go photos by nanosecond timestamp then ID", () => {
         const wrapper = render([
-            { id: 7, created_at: "2026-01-01", url: "/7" },
-            { id: 2, created_at: "2026-01-02", url: "/2" },
-            { id: 4, created_at: "2026-01-02", url: "/4" },
+            { ...photo(7), created_at: "2026-01-02T12:00:00.123456789+00:00" },
+            { ...photo(2), created_at: "2026-01-02T12:00:00.123456790+00:00" },
+            { ...photo(4), created_at: "2026-01-02T12:00:00.123456790+00:00" },
         ]);
         expect(
             wrapper
                 .findAll("[data-photo-id]")
                 .map((node) => node.attributes("data-photo-id")),
         ).toEqual(["4", "2", "7"]);
+    });
+
+    it("rejects unsupported files without sending", async () => {
+        const wrapper = render();
         await drop(wrapper, [
             new File(["svg"], "unsafe.svg", { type: "image/svg+xml" }),
         ]);

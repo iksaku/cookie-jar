@@ -93,8 +93,17 @@ func Options(bundle string, views fs.FS) (laravel.Options, func(), error) {
 					slog.WarnContext(ctx, "Embedded V8 unavailable; rendering on the client")
 					return root
 				}
-				// Vue owns this demo's titles; do not prepend Laravel's default title.
-				root.Head = template.HTML(strings.Join(out.Head, "\n"))
+				// Vue supplies page titles. Keep Laravel's other tags and its fallback title.
+				head := string(root.Head)
+				for _, tag := range out.Head {
+					if strings.HasPrefix(tag, "<title") {
+						before, title, found := strings.Cut(head, "<title")
+						if _, after, closed := strings.Cut(title, "</title>"); found && closed {
+							head = before + after
+						}
+					}
+				}
+				root.Head = template.HTML(head + strings.Join(out.Head, "\n"))
 				root.Body = template.HTML(out.Body)
 				root.SSR = true
 				return root

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"go.laravel.com"
 	"go.laravel.com/config"
@@ -68,17 +69,45 @@ func TestGoMigrateFresh(t *testing.T) {
 	}
 }
 
+func TestGoMigrateRejectsIncompleteSchema(t *testing.T) {
+	for table, column := range map[string]string{"jar_images": "disk", "go_sessions": "payload"} {
+		t.Run(table, func(t *testing.T) {
+			app := migrationApp(t)
+			ctx := app.Context(t.Context())
+			runCommand(t, app, "go:migrate", "--force")
+			if _, err := db.Exec(ctx, "ALTER TABLE "+table+" DROP COLUMN "+column); err != nil {
+				t.Fatal(err)
+			}
+			for _, count := range []int{2, 0} {
+				if count == 0 {
+					if _, err := db.Exec(ctx, "DELETE FROM go_migrations"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var out bytes.Buffer
+				err := app.Call(t.Context(), console.New(nil, &out, &out), "go:migrate", "--force")
+				if err == nil || !strings.Contains(err.Error()+out.String(), table) {
+					t.Fatalf("expected incompatible %s: %v %s", table, err, out.String())
+				}
+				if n, err := db.SelectOne[int](ctx, "SELECT count(*) FROM go_migrations"); err != nil || n != count {
+					t.Fatalf("ledger changed: %d, %v", n, err)
+				}
+			}
+		})
+	}
+}
+
 func TestGoMigrateExisting(t *testing.T) {
 	app := migrationApp(t)
 	ctx := app.Context(t.Context())
 	_, err := db.Exec(ctx, `CREATE TABLE migrations(id INTEGER PRIMARY KEY,migration TEXT);
 		INSERT INTO migrations VALUES(1,'old');
-		CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT,email TEXT UNIQUE,password TEXT,remember_token TEXT);
-		INSERT INTO users VALUES(7,'Existing','yo@jorgeglz.io','old-hash','token');
+		CREATE TABLE users(id INTEGER PRIMARY KEY,name TEXT,email TEXT UNIQUE,password TEXT,remember_token TEXT,created_at TEXT,updated_at TEXT);
+		INSERT INTO users VALUES(7,'Existing','yo@jorgeglz.io','old-hash','token','a','b');
 		CREATE TABLE jars(id INTEGER PRIMARY KEY,name TEXT UNIQUE,created_at TEXT,updated_at TEXT);
 		INSERT INTO jars VALUES(3,'cookies','a','b');
-		CREATE TABLE jar_images(id INTEGER PRIMARY KEY,jar_id INTEGER,user_id INTEGER,path TEXT,disk TEXT,created_at TEXT,updated_at TEXT);
-		INSERT INTO jar_images VALUES(4,3,7,'photo.jpg','local','a','b');
+		CREATE TABLE jar_images(id INTEGER PRIMARY KEY,jar_id INTEGER,user_id INTEGER,path TEXT,disk TEXT,created_at DATETIME,updated_at DATETIME);
+		INSERT INTO jar_images VALUES(4,3,7,'photo.jpg','local','2026-12-31T11:00:00.000000000+00:00','b');
 		CREATE TABLE rust_sessions(id TEXT PRIMARY KEY,payload TEXT);
 		INSERT INTO rust_sessions VALUES('rust','opaque');
 		CREATE TABLE sessions(id TEXT PRIMARY KEY,payload TEXT);
@@ -98,6 +127,14 @@ func TestGoMigrateExisting(t *testing.T) {
 		AND i.id=4 AND i.path='photo.jpg' AND i.disk='local')`)
 	if err != nil || ok != 1 {
 		t.Fatalf("existing data or ledger changed: %v", err)
+	}
+	later := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC).Format(sqliteTimestamp)
+	if _, err := db.Exec(ctx, `INSERT INTO jar_images VALUES(5,3,7,'new.jpg','local',?,?)`, later, later); err != nil {
+		t.Fatal(err)
+	}
+	photos, err := listPhotos(ctx, 7)
+	if err != nil || len(photos) != 2 || photos[0].ID != 5 || photos[0].CreatedAt <= photos[1].CreatedAt {
+		t.Fatalf("wrong mixed gallery order: %v, %v", photos, err)
 	}
 }
 

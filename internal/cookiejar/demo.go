@@ -40,7 +40,7 @@ func (demoUserCommand) Run(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format("2006-01-02 15:04:05.000000+00:00")
+	now := time.Now().UTC().Format(sqliteTimestamp)
 	result, err := db.Exec(ctx, `INSERT INTO users(name,email,password,created_at,updated_at)
 		VALUES('Jorge',?,?,?,?) ON CONFLICT(email) DO NOTHING`, email, hashed, now, now)
 	if err != nil {

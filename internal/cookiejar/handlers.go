@@ -16,7 +16,6 @@ import (
 	"go.laravel.com/config"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
-	"go.laravel.com/rate"
 	"go.laravel.com/routing"
 	"go.laravel.com/storage"
 	"go.laravel.com/validation"
@@ -46,17 +45,6 @@ func routes(route *routing.Router, live realtime.Config) {
 		route.Post("/photos", func(r *web.Request) *web.Response { return upload(r, live) })
 		route.Get("/photos/{id}", show)
 		route.Delete("/photos/{id}", func(r *web.Request) *web.Response { return destroy(r, live) })
-		route.Post("/broadcasting/auth", func(r *web.Request) *web.Response {
-			form, err := r.Validate[channelAuth]()
-			if err != nil {
-				return web.Fail(err)
-			}
-			out, err := live.Authorize(r, r.User[User]().ID, form.SocketID, form.ChannelName)
-			if err != nil {
-				return web.Abort(403)
-			}
-			return web.JSON(out)
-		})
 		route.Post("/logout", func(r *web.Request) *web.Response {
 			if err := auth.Logout(r); err != nil {
 				return web.Fail(err)
@@ -64,6 +52,21 @@ func routes(route *routing.Router, live realtime.Config) {
 			inertia.ClearHistory(r)
 			return web.Redirect("/login")
 		})
+	})
+	route.Post("/broadcasting/auth", func(r *web.Request) *web.Response {
+		user := r.User[User]()
+		if user == nil {
+			return web.Abort(403)
+		}
+		form, err := r.Validate[channelAuth]()
+		if err != nil {
+			return web.Fail(err)
+		}
+		out, err := live.Authorize(r, user.ID, form.SocketID, form.ChannelName)
+		if err != nil {
+			return web.Abort(403)
+		}
+		return web.JSON(out)
 	})
 	route.Fallback(func(*web.Request) *web.Response { return web.Abort(404) })
 }
@@ -81,16 +84,9 @@ func login(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	key := "login:" + f.Email + "|" + r.IP()
-	limit := rate.PerMinute(5)
-	if _, err := rate.Check(r, key, limit); err != nil {
-		return web.Fail(err)
-	}
 	if err := auth.Attempt(r, f.Email, f.Password, false); err != nil {
-		_ = rate.Hit(r, key, limit)
 		return web.Fail(err)
 	}
-	_ = rate.Clear(r, key)
 	return web.Redirect("/dashboard")
 }
 
@@ -133,6 +129,9 @@ func (e photoEvent) BroadcastAs() string { return e.name }
 
 const maxPhotoKB = 10240
 
+// SQLite sorts the gallery as text. Match Rust's UTC separator and precision.
+const sqliteTimestamp = "2006-01-02T15:04:05.000000000+00:00"
+
 type uploadForm struct {
 	Photo *web.Upload `json:"photo"`
 }
@@ -152,9 +151,11 @@ func upload(r *web.Request, live realtime.Config) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	now := time.Now().UTC().Format("2006-01-02 15:04:05.000000+00:00")
+	now := time.Now().UTC().Format(sqliteTimestamp)
 	var id int64
+	var tx *db.TransactionObserver
 	err = db.Transaction(r, func(ctx context.Context) error {
+		tx, _ = db.ObserveTransaction(ctx)
 		if _, err := db.Exec(ctx, "INSERT INTO jars(name,created_at,updated_at) VALUES('cookies',?,?) ON CONFLICT(name) DO NOTHING", now, now); err != nil {
 			return err
 		}
@@ -166,7 +167,12 @@ func upload(r *web.Request, live realtime.Config) *web.Response {
 		return err
 	})
 	if err != nil {
-		_ = disk.Delete(context.WithoutCancel(r), path)
+		// A failed COMMIT can still have persisted the row. Keep its bytes if uncertain.
+		if outcome, _ := tx.Outcome(); tx == nil || outcome == db.TransactionRolledBack {
+			err = errors.Join(err, disk.Delete(context.WithoutCancel(r), path))
+		} else {
+			slog.ErrorContext(r, "Check retained upload against SQLite", "disk", diskName, "path", path, "id", id)
+		}
 		return web.Fail(err)
 	}
 	if err := live.PublishPhotoSaved(r, owner, r.Header.Get("X-Socket-ID")); err != nil {

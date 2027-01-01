@@ -1,6 +1,7 @@
 <script setup>
 import { ref } from "vue";
 import { useHttp } from "@inertiajs/vue3";
+import { isSessionExpired } from "../session.js";
 
 const props = defineProps({ photo: Object });
 const emit = defineEmits(["deleted"]);
@@ -20,7 +21,7 @@ async function destroy() {
     } catch (failure) {
         const status = failure.response?.status;
         if (status !== 404) {
-            error.value = [401, 419].includes(status)
+            error.value = isSessionExpired(failure.response)
                 ? "Tu sesión terminó. Recarga e inicia sesión para eliminar la foto."
                 : status === 409
                   ? "Esta foto necesita revisión antes de eliminarse. No se ha borrado."

@@ -73,6 +73,19 @@ func (m *migrateCommand) Run(ctx context.Context, c *console.Console) error {
 				return fmt.Errorf("%s: %w", migration.Name, err)
 			}
 		}
+		// Existing tables and even a completed ledger can predate the current schema.
+		for table, columns := range map[string][]string{
+			"users":       {"id", "name", "email", "password", "remember_token", "created_at", "updated_at"},
+			"jars":        {"id", "name", "created_at", "updated_at"},
+			"jar_images":  {"id", "jar_id", "user_id", "path", "disk", "created_at", "updated_at"},
+			"go_sessions": {"id", "user_id", "ip_address", "user_agent", "payload", "last_activity"},
+		} {
+			if ok, err := db.From(ctx).Schema().HasColumns(ctx, table, columns...); err != nil {
+				return err
+			} else if !ok {
+				return fmt.Errorf("incompatible %s table: required columns: %v", table, columns)
+			}
+		}
 		return nil
 	})
 	if err == nil {
