@@ -4,7 +4,7 @@ Demo privado para una presentación de recuperación con Snapshooter. Laravel Go
 
 ## Desarrollo
 
-Requiere Go 1.27.5, Clang 21, Node 24 y npm. En Debian 13 o Ubuntu 24.04, `bash scripts/install-clang.sh` instala Clang si falta. Desde la raíz de un checkout nuevo:
+Requiere Go 1.27.5, Clang 21, Node 24 y npm. En Debian 13 o Ubuntu 24.04, `bash scripts/install-clang.sh` instala Clang si falta (requiere curl, gpg y sudo). Desde la raíz de un checkout nuevo:
 
 ```sh
 cp .env.example .env

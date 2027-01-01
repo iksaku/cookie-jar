@@ -29,8 +29,13 @@ curl -fs --max-time 5 --retry 5 --retry-connrefused "$url/up" -o /dev/null
 client=(curl --max-time 10 -fsS -b cookies -c cookies)
 "${client[@]}" "$url/login" -o login.html
 grep -q 'data-server-rendered' login.html
-asset=$(jq -er '.["resources/js/app.js"].file' public/build/manifest.json)
-"${client[@]}" "$url/build/$asset" | cmp - "public/build/$asset"
+jq -er '.["resources/js/app.js"] | .file, (.css // [])[]' public/build/manifest.json > "$root/assets"
+mapfile -t assets < "$root/assets"
+grep -Fq -- "${assets[0]}" login.html
+for asset in "${assets[@]}"; do
+    [[ $asset == assets/* && /$asset/ != *'/../'* ]]
+    "${client[@]}" "$url/build/$asset" | cmp - "public/build/$asset"
+done
 csrf() { awk '$6=="XSRF-TOKEN" {print $7}' cookies | python3 -c 'import sys,urllib.parse; print(urllib.parse.unquote(sys.stdin.read().strip()))'; }
 "${client[@]}" -H "X-XSRF-TOKEN: $(csrf)" --data-urlencode email=yo@jorgeglz.io --data-urlencode "password=$password" "$url/login" -o /dev/null
 "${client[@]}" "$url/dashboard" -o dashboard.html

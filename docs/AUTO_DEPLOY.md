@@ -36,7 +36,7 @@ Alternativas descartadas:
   Tailscale SSH. `tailscale ssh` verifica estrictamente las host keys distribuidas
   por el control plane; no usamos `ssh-keyscan`, TOFU ni `StrictHostKeyChecking=no`.
 
-Se usan checkout, setup-node, setup-go, upload/download-artifact y Tailscale, todas fijadas a SHA completo. `checks` reutiliza las cachés de Go y npm en el mismo runner que genera el paquete.
+Se usan checkout, setup-node, setup-go, cache, upload/download-artifact y Tailscale, todas fijadas a SHA completo. `checks` reutiliza la caché npm y restaura módulos y compilaciones Go por imagen, arquitectura, versión de Go, compilador y opciones CGO. Si cambia `go.mod` o `go.sum`, parte de la última caché compatible y guarda la nueva. Cada rama prueba el paquete y ejecuta el binario en Debian 13 con SQLite temporal. Solo los pushes a `main` del repositorio original suben el artefacto para desplegarlo.
 CI y build solo tienen `contents: read`; únicamente el job `deploy`
 recibe además `id-token: write`. No necesita `contents: write`,
 `packages: write`, `actions: write` ni `deployments: write` explícitos.
