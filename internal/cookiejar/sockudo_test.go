@@ -72,7 +72,8 @@ func TestSockudoLauncher(t *testing.T) {
 	}
 	for key, want := range map[string]string{
 		"ENVIRONMENT": "production", "PUSH_ALLOW_MEMORY_DRIVERS": "true",
-		"HOST": "127.0.0.1", "PORT": "18081",
+		"SHUTDOWN_GRACE_PERIOD": "0",
+		"HOST":                  "127.0.0.1", "PORT": "18081",
 		"SOCKUDO_DEFAULT_APP_ID": "fixture-id", "SOCKUDO_DEFAULT_APP_KEY": "fixture-key",
 		"SOCKUDO_DEFAULT_APP_SECRET": "fixture-secret", "SOCKUDO_DEFAULT_APP_ALLOWED_ORIGINS": "https://gallery.example.test",
 		"SOCKUDO_DEFAULT_APP_ENABLE_CLIENT_MESSAGES": "false",

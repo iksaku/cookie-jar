@@ -351,6 +351,11 @@ sudo journalctl -u cookie-jar-sockudo -n 50 --no-pager
 `PartOf` lo detiene/reinicia al detener/reiniciar
 la app; `Before` ordena procesos, **no espera disponibilidad de sockets**. Un fallo
 de Sockudo no detiene HTTP. Cada unidad reinicia sus propios fallos y limita bucles.
+En este nodo único, `sockudo:start` usa `SHUTDOWN_GRACE_PERIOD=0`. Sockudo 5.3.0
+cierra las conexiones con el código 4200 antes de salir, sin mantener el puerto
+abierto para que un balanceador detecte la retirada. El plazo de 20 s para las
+peticiones HTTP no cambia. El nuevo valor se aplica al iniciar Sockudo, por lo que
+el primer despliegue aún espera el plazo del proceso anterior.
 El helper de auto-deploy exige además Sockudo activo si su unidad está habilitada;
 esto no prueba el handshake WSS ni la publicación/autorización de eventos.
 

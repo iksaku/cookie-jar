@@ -32,8 +32,10 @@ func (sockudoCommand) Run(ctx context.Context, c *console.Console) error {
 		return errors.New("SOCKUDO_BINARY must be absolute")
 	}
 	values := map[string]string{
-		"ENVIRONMENT": "production", "PUSH_ALLOW_MEMORY_DRIVERS": "true", "DEBUG": "false", "DEBUG_MODE": "false", "SHUTDOWN_GRACE_PERIOD": "20",
-		"HOST": env.String("SOCKUDO_LISTEN_HOST", "127.0.0.1"), "PORT": strconv.Itoa(env.Int("SOCKUDO_LISTEN_PORT", 8080)),
+		"ENVIRONMENT": "production", "PUSH_ALLOW_MEMORY_DRIVERS": "true", "DEBUG": "false", "DEBUG_MODE": "false",
+		// Sockudo closes WebSockets first. No load balancer needs time to drain this single node.
+		"SHUTDOWN_GRACE_PERIOD": "0",
+		"HOST":                  env.String("SOCKUDO_LISTEN_HOST", "127.0.0.1"), "PORT": strconv.Itoa(env.Int("SOCKUDO_LISTEN_PORT", 8080)),
 		"SOCKUDO_DEFAULT_APP_ID": env.String("SOCKUDO_APP_ID", ""), "SOCKUDO_DEFAULT_APP_KEY": env.String("SOCKUDO_APP_KEY", ""), "SOCKUDO_DEFAULT_APP_SECRET": env.String("SOCKUDO_APP_SECRET", ""),
 		"SOCKUDO_DEFAULT_APP_ALLOWED_ORIGINS": cfg.App.URL, "SOCKUDO_DEFAULT_APP_ENABLE_CLIENT_MESSAGES": "false",
 		"ADAPTER_DRIVER": "local", "APP_MANAGER_DRIVER": "memory", "CACHE_DRIVER": "memory", "QUEUE_DRIVER": "memory", "RATE_LIMITER_DRIVER": "memory", "METRICS_ENABLED": "false",
