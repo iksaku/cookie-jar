@@ -61,7 +61,7 @@ jobs:
 
       - name: Check Go formatting
         run: |
-          files=$(gofmt -l ./*.go internal database/factories tests)
+          files=$(gofmt -l ./*.go internal database/factories scripts tests)
           if [[ -n $files ]]; then echo "$files"; exit 1; fi
 
       - name: Build browser assets and embedded SSR bundle
@@ -73,10 +73,7 @@ jobs:
           LARAVEL_BYPASS_ENV_CHECK: '1'
         run: npm test
 
-      - name: Test isolated operational tools
-        run: python3 -m unittest discover -s tests -p 'test_*.py' -v
-
-      - name: Vet and test HTTP, SQLite, Sockudo and embedded V8
+      - name: Vet and test Laravel Go and operational tools
         run: go test -mod=readonly -trimpath -vet=all -count=1 ./...
       - name: Compile release with tested dependencies
         run: go build -mod=readonly -trimpath -ldflags='-s -w' -o target/release/cookie-jar .

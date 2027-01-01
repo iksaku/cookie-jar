@@ -59,10 +59,9 @@ npm run build
 go test -mod=readonly -trimpath -vet=all -count=1 ./...
 go vet -mod=readonly -trimpath ./...
 LARAVEL_BYPASS_ENV_CHECK=1 npm test
-python3 -m unittest discover -s tests -p 'test_*.py' -v
 ```
 
-Las pruebas Go usan SQLite y almacenamiento temporales. `bash scripts/smoke-release.sh` prueba el paquete extraído con un usuario desechable, HTTP, CSRF, SSR, subida, descarga y borrado. Requiere Bash, Python 3, curl, jq, openssl y sqlite3. Ninguna prueba restaura un respaldo real.
+Las pruebas Go incluyen las herramientas operativas y usan SQLite y almacenamiento temporales. `bash scripts/smoke-release.sh` ejecuta la prueba Go del paquete extraído con un usuario desechable, HTTP, CSRF, SSR, subida, descarga y borrado. Ninguna prueba restaura un respaldo real.
 
 GitHub Actions compila, prueba y empaqueta en un solo job, sin secretos ni acceso a la VM. Solo un push a `main` que active CI y pase las pruebas despliega automáticamente. Antes de integrar la rama revisa [el despliegue](docs/AUTO_DEPLOY.md) y verifica la compatibilidad de una copia de los datos.
 
@@ -74,6 +73,7 @@ Las pruebas HTTP de `tests/feature/` usan `tests.New(t)`, factories, `RefreshDat
 
 ## Distribución y operación
 
+- `go run ./scripts/demo_incident plan --help` muestra las opciones del simulacro de pérdida de fotos. Usa `verify` para comparar una restauración con el manifiesto. La herramienta queda fuera del paquete de producción.
 - [Despliegue manual Debian 13 amd64, systemd, Caddy, respaldo y Tailscale](docs/DEPLOYMENT.md).
 - `bash scripts/package.sh` genera `target/cookie-jar-linux-amd64.tar.gz`. El paquete contiene binario, assets, vista raíz, comando manual de limpieza y documentación operativa; **no incorpora configuración ni datos**.
 - [Resultados de verificación, compatibilidad y caché de compilación](docs/VERIFICATION.md).

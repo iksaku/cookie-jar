@@ -10,7 +10,6 @@
 /public/storage
 /storage/*.key
 /storage/app/*.sqlite*
-__pycache__/
 /vendor
 .env
 .env.backup

@@ -12,7 +12,7 @@ Cookie Jar usa Laravel Go, Inertia/Vue, SQLite y fotos privadas en disco local. 
 
 - Ejecuta `npm ci && npm run build` antes de Go o Vitest. Recompila Go al cambiar el renderer embebido.
 - Usa `export CC=clang-21 CXX=clang++-21 CGO_CXXFLAGS='-O2 -g0 -nostdinc++' CGO_ENABLED=1`, `go test -mod=readonly -trimpath -vet=all -count=1 ./...`, `go vet -trimpath ./...` y `gofmt`. No ejecutes compilaciones Go simultáneas en orbs pequeños.
-- Ejecuta `LARAVEL_BYPASS_ENV_CHECK=1 npm test` para Vue y `python3 -m unittest discover -s tests -p 'test_*.py' -v` para herramientas operativas.
+- `go test ./...` incluye las herramientas operativas. Ejecuta `LARAVEL_BYPASS_ENV_CHECK=1 npm test` para Vue.
 - `bash scripts/package.sh` compila la entrega y `bash scripts/smoke-release.sh` la prueba con SQLite temporal.
 
 ## Skills

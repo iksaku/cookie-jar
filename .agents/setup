@@ -8,7 +8,7 @@ step() { printf '[setup +%ss] %s\n' "$SECONDS" "$*"; }
 
 step 'Checking system build and test tools'
 packages=()
-for package in build-essential gpg ca-certificates curl xz-utils sqlite3 python3; do
+for package in build-essential gpg ca-certificates curl xz-utils sqlite3; do
     if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
         packages+=("$package")
     fi

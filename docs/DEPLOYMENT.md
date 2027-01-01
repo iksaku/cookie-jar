@@ -18,14 +18,13 @@ No se necesita Go, Clang, Node, npm, PHP o Laravel CLI en la VM para ejecutar el
 No hay proceso Node, puerto SSR ni bundle SSR externo en la VM. Este cambio de fuente
 no actualiza la release ya desplegada; las evidencias históricas siguen en VERIFICATION.md.
 
-Compila en Debian 13 o Ubuntu 24.04 amd64 con Go 1.27.5, Clang 21, `build-essential`, Node 24 y npm. Para probar el paquete instala también Python 3, jq, openssl, curl y sqlite3. Verifica las bibliotecas del artefacto en Debian 13 antes de cambiar de runtime.
+Compila en Debian 13 o Ubuntu 24.04 amd64 con Go 1.27.5, Clang 21, `build-essential`, Node 24 y npm. Las pruebas operativas usan Bash, tar y sqlite3. Verifica las bibliotecas del artefacto en Debian 13 antes de cambiar de runtime.
 
 ```sh
 export CGO_ENABLED=1 CC=clang-21 CXX=clang++-21 CGO_CXXFLAGS='-O2 -g0 -nostdinc++'
 bash scripts/package.sh
 go test -trimpath -mod=readonly ./...
 LARAVEL_BYPASS_ENV_CHECK=1 npm test
-python3 -m unittest discover -s tests -p 'test_*.py' -v
 bash scripts/smoke-release.sh
 file target/release/cookie-jar
 ldd target/release/cookie-jar
