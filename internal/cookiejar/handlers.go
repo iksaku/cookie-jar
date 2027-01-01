@@ -8,12 +8,12 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
-	"time"
 
 	"app/internal/realtime"
 	"go.laravel.com/auth"
 	"go.laravel.com/broadcast"
 	"go.laravel.com/config"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/routing"
@@ -151,7 +151,7 @@ func upload(r *web.Request, live realtime.Config) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	now := time.Now().UTC().Format(sqliteTimestamp)
+	now := date.Now(r).UTC().Format(sqliteTimestamp)
 	var id int64
 	var tx *db.TransactionObserver
 	err = db.Transaction(r, func(ctx context.Context) error {

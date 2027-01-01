@@ -56,7 +56,7 @@ Cada foto guardada ofrece una X en la esquina superior derecha para eliminarla, 
 
 ```sh
 npm run build
-go test -mod=readonly -trimpath ./...
+go test -mod=readonly -trimpath -vet=all -count=1 ./...
 go vet -mod=readonly -trimpath ./...
 LARAVEL_BYPASS_ENV_CHECK=1 npm test
 python3 -m unittest discover -s tests -p 'test_*.py' -v
@@ -66,24 +66,11 @@ Las pruebas Go usan SQLite y almacenamiento temporales. `bash scripts/smoke-rele
 
 GitHub Actions compila, prueba y empaqueta en un solo job, sin secretos ni acceso a la VM. Solo un push a `main` que active CI y pase las pruebas despliega automáticamente. Antes de integrar la rama revisa [el despliegue](docs/AUTO_DEPLOY.md) y verifica la compatibilidad de una copia de los datos.
 
-## Actualizaciones de Laravel Rust (solo respaldo)
+## Skills y pruebas de Laravel Go
 
-La referencia oficial para futuras actualizaciones es el skill
-[upgrading-laravel-rust](https://github.com/laravel/rust/blob/0.x/.agents/skills/upgrading-laravel-rust/SKILL.md)
-del starter de Laravel ([revisión consultada](https://github.com/laravel/rust/blob/46f28287150d7de2e8f39238d78473f697d6ed86/.agents/skills/upgrading-laravel-rust/SKILL.md)).
-Está incluido en [`.agents/skills/upgrading-laravel-rust/SKILL.md`](.agents/skills/upgrading-laravel-rust/SKILL.md),
-sin modificaciones, junto a los otros seis skills de backend/framework de esa revisión.
-Se conserva la estructura upstream: el script compartido `docs-path.sh` está en
-`.agents/skills/writing-laravel-rust-apps/scripts/`, no dentro del skill de actualización.
-El [AGENTS.md upstream](https://github.com/laravel/rust/blob/46f28287150d7de2e8f39238d78473f697d6ed86/AGENTS.md)
-se incorporó adaptando rutas y comandos a Cookie Jar y conservando las instrucciones de
-operación. No se importa `inertia-frontend`: corresponde a React/TypeScript/Vite Plus,
-mientras esta aplicación usa Vue/JavaScript/Vite; `AGENTS.md` documenta esa diferencia.
-La guía de cambios de cada versión está incluida en el crate resuelto,
-en `laravel-rust-<versión>/docs/upgrade.md` dentro del registro de Cargo
-([guía de 0.2.0](https://github.com/laravel/rust-framework/blob/v0.2.0/docs/upgrade.md)),
-no solo en el `UPGRADE.md` de su raíz. Las comprobaciones de CI de este proyecto siguen
-siendo la referencia para validar Cookie Jar; actualizar código no despliega la VM.
+Los [skills de Laravel Go 0.7.0](https://github.com/laravel/go/tree/v0.7.0/.agents/skills) están en `.agents/skills/`, con `inertia-frontend` adaptado a Vue. Para actualizar usa [upgrading-laravel-go](.agents/skills/upgrading-laravel-go/SKILL.md). El script `.agents/skills/writing-laravel-go-apps/scripts/docs-path.sh` localiza las guías instaladas.
+
+Las pruebas HTTP de `tests/feature/` usan `tests.New(t)`, factories, `RefreshDatabase` y discos temporales. Ejecutan `go:migrate` para probar el mismo esquema que usa la aplicación. Las pruebas de migración y de fallos al confirmar una transacción necesitan SQLite temporal fuera de la transacción de prueba.
 
 ## Distribución y operación
 

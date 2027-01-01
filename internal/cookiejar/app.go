@@ -7,9 +7,9 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
-	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"app/internal/realtime"
 	"app/internal/ssr"
@@ -24,11 +24,13 @@ import (
 )
 
 type User struct {
-	ID            int64
-	Name          string
-	Email         string
-	Password      string  `json:"-"`
-	RememberToken *string `json:"-"`
+	ID            int64     `json:"id"`
+	Name          string    `json:"name"`
+	Email         string    `json:"email"`
+	Password      string    `json:"-"`
+	RememberToken *string   `json:"-"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 func (User) TableName() string        { return "users" }
@@ -41,12 +43,7 @@ func (u User) AuthRememberToken() string {
 	return *u.RememberToken
 }
 
-func Options(bundle string, views fs.FS) (laravel.Options, func(), error) {
-	base := os.Getenv("APP_BASE_PATH")
-	if base == "" {
-		base = config.Root()
-	}
-	env := config.ReadEnv(base)
+func Options(env *config.Env, bundle string, views fs.FS) (laravel.Options, func(), error) {
 	live, err := realtime.FromEnv(env)
 	if err != nil {
 		return laravel.Options{}, nil, err

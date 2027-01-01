@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"os"
-	"time"
 	"unicode/utf8"
 
 	"go.laravel.com/console"
+	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/hash"
 )
@@ -40,7 +40,7 @@ func (demoUserCommand) Run(ctx context.Context, c *console.Console) error {
 	if err != nil {
 		return err
 	}
-	now := time.Now().UTC().Format(sqliteTimestamp)
+	now := date.Now(ctx).UTC().Format(sqliteTimestamp)
 	result, err := db.Exec(ctx, `INSERT INTO users(name,email,password,created_at,updated_at)
 		VALUES('Jorge',?,?,?,?) ON CONFLICT(email) DO NOTHING`, email, hashed, now, now)
 	if err != nil {

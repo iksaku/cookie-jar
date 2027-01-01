@@ -61,7 +61,7 @@ jobs:
 
       - name: Check Go formatting
         run: |
-          files=$(gofmt -l ./*.go internal)
+          files=$(gofmt -l ./*.go internal database/factories tests)
           if [[ -n $files ]]; then echo "$files"; exit 1; fi
 
       - name: Build browser assets and embedded SSR bundle
